@@ -230,6 +230,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
             ) {
                 DrawerPanel(
                     poem = poem,
+                    showWhitelist = state.showWhitelist,
+                    onToggleShowWhitelist = viewModel::setShowWhitelist,
                     onOpenDiagnostics = {
                         scope.launch { drawerState.close() }
                         diagOpen = true

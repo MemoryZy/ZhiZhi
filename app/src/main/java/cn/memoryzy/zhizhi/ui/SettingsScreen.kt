@@ -106,6 +106,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun DrawerPanel(
     poem: Poem,
+    showWhitelist: Boolean,
+    onToggleShowWhitelist: (Boolean) -> Unit,
     onOpenDiagnostics: () -> Unit,
     onDataChanged: () -> Unit = {}
 ) {
@@ -350,6 +352,21 @@ fun DrawerPanel(
                 }
             },
             onClick = { showScreenOffDialog = true }
+        )
+        DrawerRow(
+            iconPainter = painterResource(R.drawable.ic_shield),
+            title = "显示白名单应用",
+            trailing = {
+                Box(Modifier.height(24.dp).width(40.dp), contentAlignment = Alignment.Center) {
+                    Switch(
+                        checked = showWhitelist,
+                        onCheckedChange = onToggleShowWhitelist,
+                        colors = zhizhiSwitchColors(),
+                        modifier = Modifier.scale(0.72f)
+                    )
+                }
+            },
+            onClick = { onToggleShowWhitelist(!showWhitelist) }
         )
 
         // 熄屏回冻单独成一块：它由行上的开关控制，跟下面的工具入口分开

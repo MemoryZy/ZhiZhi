@@ -12,6 +12,7 @@ import cn.memoryzy.zhizhi.core.AliasStore
 import cn.memoryzy.zhizhi.core.AppScanner
 import cn.memoryzy.zhizhi.core.UserAccount
 import cn.memoryzy.zhizhi.core.Freezer
+import cn.memoryzy.zhizhi.core.FreezePrefs
 import cn.memoryzy.zhizhi.core.FrozenAudit
 import cn.memoryzy.zhizhi.core.FrozenStore
 import cn.memoryzy.zhizhi.core.MonitorStore
@@ -55,7 +56,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         /** 被「知止」自己冻结过的应用（key = 包名@用户），冻结页只认这些 */
         val frozenKeys: Set<String> = emptySet(),
         /** 白名单里的包名（主应用与分身共用），这些应用不会被冻结 */
-        val whitelist: Set<String> = emptySet()
+        val whitelist: Set<String> = emptySet(),
+        /** 列表里是否显示白名单应用 */
+        val showWhitelist: Boolean = true
     ) {
         /** 正在临时解冻（有守护任务盯着）的应用 */
         val thawedKeys: Set<String> get() = tasks.map { it.key }.toSet()
@@ -75,7 +78,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     item.label.contains(keyword, ignoreCase = true) ||
                     item.aliasName.contains(keyword, ignoreCase = true) ||
                     item.packageName.contains(keyword, ignoreCase = true)
-                matchFilter && matchQuery
+                // 关闭「显示白名单应用」时，白名单里的应用整体退出列表
+                val matchWhitelist = showWhitelist || item.packageName !in whitelist
+                matchFilter && matchQuery && matchWhitelist
             }
         }
 
@@ -129,7 +134,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 current.copy(
                     apps = records.map { it.toItem() },
                     frozenKeys = current.frozenKeys + keys,
-                    whitelist = whitelist
+                    whitelist = whitelist,
+                    showWhitelist = FreezePrefs.showWhitelist(getApplication())
                 )
             }
         }
@@ -233,6 +239,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         apps = snapshot.apps,
                         frozenKeys = snapshot.frozenKeys,
                         whitelist = snapshot.whitelist,
+                        showWhitelist = FreezePrefs.showWhitelist(getApplication()),
                         userCount = snapshot.users.size.coerceAtLeast(1),
                         message = refrozen ?: it.message
                     )
@@ -343,6 +350,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             // 快照跟着更新，下次冷启动不会把刚改的状态显示错
             withContext(Dispatchers.IO) { AppCache.save(getApplication(), _state.value.apps) }
         }
+    }
+
+    /**
+     * 是否在列表里显示白名单应用。只影响展示，不改动白名单本身。
+     */
+    fun setShowWhitelist(show: Boolean) {
+        FreezePrefs.setShowWhitelist(getApplication(), show)
+        _state.update { it.copy(showWhitelist = show) }
     }
 
     /**

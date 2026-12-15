@@ -18,6 +18,7 @@ object FreezePrefs {
     private const val KEY_MINUTES_VALUE = "screen_off_minutes_value"
     private const val KEY_SECONDS_VALUE = "screen_off_seconds_value"
     private const val KEY_UNIT_MINUTES = "screen_off_unit_minutes"
+    private const val KEY_SHOW_WHITELIST = "show_whitelist_apps"
 
     const val MIN_SECONDS = 5
 
@@ -89,6 +90,14 @@ object FreezePrefs {
 
     fun setScreenOffInMinutes(context: Context, minutes: Boolean) {
         prefs(context).edit().putBoolean(KEY_UNIT_MINUTES, minutes).apply()
+    }
+
+    /** 列表里是否显示已加入白名单的应用；默认显示，与旧版本表现一致 */
+    fun showWhitelist(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_WHITELIST, true)
+
+    fun setShowWhitelist(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_WHITELIST, show).apply()
     }
 
     private fun prefs(context: Context) = context.applicationContext
