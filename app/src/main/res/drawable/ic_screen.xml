@@ -1,0 +1,23 @@
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 手机外形 + 顶部听筒 + 底部指示条：熄屏回冻 -->
+    <path
+        android:pathData="M7.2,2.6 L16.8,2.6 A2.4,2.4 0,0 1,19.2 5 L19.2,19 A2.4,2.4 0,0 1,16.8 21.4 L7.2,21.4 A2.4,2.4 0,0 1,4.8 19 L4.8,5 A2.4,2.4 0,0 1,7.2 2.6 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.6"
+        android:fillColor="#00000000"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M10.4,5 L13.6,5"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M10.2,18.4 L13.8,18.4"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round" />
+</vector>

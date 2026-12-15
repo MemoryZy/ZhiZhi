@@ -1,0 +1,353 @@
+package cn.memoryzy.zhizhi.service
+
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.Service
+import android.content.BroadcastReceiver
+import android.content.Context
+import android.content.Intent
+import android.content.IntentFilter
+import android.content.pm.ServiceInfo
+import android.os.Build
+import android.os.IBinder
+import android.os.PowerManager
+import android.os.SystemClock
+import androidx.core.app.NotificationCompat
+import androidx.core.app.NotificationManagerCompat
+import androidx.core.app.ServiceCompat
+import androidx.core.content.ContextCompat
+import cn.memoryzy.zhizhi.MainActivity
+import cn.memoryzy.zhizhi.R
+import cn.memoryzy.zhizhi.core.Freezer
+import cn.memoryzy.zhizhi.core.FreezePrefs
+import cn.memoryzy.zhizhi.core.FrozenStore
+import cn.memoryzy.zhizhi.core.MonitorStore
+import cn.memoryzy.zhizhi.core.MonitorTask
+import cn.memoryzy.zhizhi.core.ProcessWatcher
+import cn.memoryzy.zhizhi.core.ShellDaemon
+import cn.memoryzy.zhizhi.core.ShizukuState
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
+
+/**
+ * 守护服务：只做「同步任务 + 收集回冻结果 + 通知」。
+ *
+ * 真正的进程轮询跑在 Shizuku 拉起的 shell 守护进程里（见 ShellDaemon），
+ * 所以这个服务被划掉、甚至知止整个进程被杀，回冻依然会执行；下次打开知止时
+ * 会补齐结果并重启守护进程。
+ */
+class ReFreezeService : Service() {
+
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private lateinit var store: MonitorStore
+    private lateinit var frozenStore: FrozenStore
+    private var loopJob: Job? = null
+    /** 上一轮判定「进程已结束」的任务，用来防 ps 抖动误冻 */
+    private var pendingGone: Set<String> = emptySet()
+    private var lastFallbackAt = 0L
+    /** 最近一次熄屏的时刻（elapsedRealtime），0 表示屏幕是亮的 */
+    private var screenOffAt = 0L
+    /** 本次熄屏是否已经强制回冻过，避免每轮循环重复扫 */
+    private var screenSwept = false
+
+    // 熄屏回冻靠动态注册：SCREEN_OFF 不在隐式广播豁免名单里，静态注册收不到
+    private val screenReceiver = object : BroadcastReceiver() {
+        override fun onReceive(context: Context?, intent: Intent?) {
+            when (intent?.action) {
+                Intent.ACTION_SCREEN_OFF -> {
+                    screenOffAt = SystemClock.elapsedRealtime()
+                    screenSwept = false
+                }
+                Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
+                    screenOffAt = 0L
+                    screenSwept = false
+                }
+            }
+        }
+    }
+
+    override fun onCreate() {
+        super.onCreate()
+        store = MonitorStore(this)
+        frozenStore = FrozenStore(this)
+        ensureChannels(this)
+        registerScreenReceiver()
+        startAsForeground(store.all().size)
+        startLoop()
+    }
+
+    private fun registerScreenReceiver() {
+        runCatching {
+            ContextCompat.registerReceiver(
+                this,
+                screenReceiver,
+                IntentFilter().apply {
+                    addAction(Intent.ACTION_SCREEN_OFF)
+                    addAction(Intent.ACTION_SCREEN_ON)
+                    addAction(Intent.ACTION_USER_PRESENT)
+                },
+                ContextCompat.RECEIVER_NOT_EXPORTED
+            )
+        }
+    }
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
+        startAsForeground(store.all().size)
+        if (loopJob?.isActive != true) startLoop()
+        return START_STICKY
+    }
+
+    override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onDestroy() {
+        loopJob?.cancel()
+        scope.cancel()
+        runCatching { unregisterReceiver(screenReceiver) }
+        super.onDestroy()
+    }
+
+    private fun startAsForeground(count: Int) {
+        runCatching {
+            ServiceCompat.startForeground(
+                this,
+                NOTIFICATION_ID,
+                buildProgressNotification(count),
+                foregroundType()
+            )
+        }
+    }
+
+    private fun foregroundType(): Int =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE
+        } else {
+            0
+        }
+
+    private fun startLoop() {
+        loopJob?.cancel()
+        loopJob = scope.launch {
+            var idleRounds = 0
+            var shownCount = -1
+            while (isActive) {
+                if (!ShizukuState.ready()) {
+                    ShizukuState.refresh()
+                    if (!ShizukuState.ready()) {
+                        delay(2_000)
+                        continue
+                    }
+                }
+
+                val tasks = store.all()
+                if (tasks.isEmpty()) {
+                    idleRounds++
+                    if (idleRounds >= 3) {
+                        ShellDaemon.stop()
+                        stopSelf()
+                        break
+                    }
+                    delay(1_200)
+                    continue
+                }
+                idleRounds = 0
+
+                ShellDaemon.sync(this@ReFreezeService, tasks)
+
+                var changed = false
+                ShellDaemon.drain().forEach { (packageName, userId, ok) ->
+                    val task = tasks.firstOrNull {
+                        it.packageName == packageName && it.userId == userId
+                    } ?: return@forEach
+                    store.remove(packageName, userId)
+                    if (ok) frozenStore.add(task)
+                    notifyResult(task, ok)
+                    changed = true
+                }
+
+                // 守护进程万一没起来，服务自己兜一层：只处理「连续两轮都确认进程已结束」的任务
+                if (!changed && SystemClock.elapsedRealtime() - lastFallbackAt > 4_000L) {
+                    lastFallbackAt = SystemClock.elapsedRealtime()
+                    if (!ShellDaemon.isRunning() && freezeDeadTasks(tasks)) changed = true
+                }
+
+                // 熄屏回冻：到点后不管应用进程还在不在，直接把临时解冻的应用冻回去
+                if (!changed && screenOffDue()) {
+                    if (freezeAllForScreenOff(tasks)) changed = true
+                }
+
+                val count = store.all().size
+                if (changed || count != shownCount) {
+                    shownCount = count
+                    startAsForeground(count)
+                }
+
+                delay(1_200)
+            }
+        }
+    }
+
+    /**
+     * 守护脚本没跑起来时的兜底回冻：按进程是否还在做判断。
+     * 只认「连续两轮都判定已结束」的任务，避免 ps 偶发失败导致误冻。
+     */
+    private fun freezeDeadTasks(tasks: List<MonitorTask>): Boolean {
+        if (!ShizukuState.ready()) return false
+        val now = System.currentTimeMillis()
+        val candidates = tasks.filter { it.protectUntil < now }
+        if (candidates.isEmpty()) {
+            pendingGone = emptySet()
+            return false
+        }
+
+        val snapshot = ProcessWatcher.snapshot()
+        if (!snapshot.valid) return false
+
+        val gone = candidates
+            .filterNot { snapshot.isRunning(it.packageName, it.userId) }
+            .map { it.key }
+            .toSet()
+        val confirmed = gone intersect pendingGone
+        pendingGone = gone
+        if (confirmed.isEmpty()) return false
+
+        var changed = false
+        candidates.filter { it.key in confirmed }.forEach { task ->
+            if (Freezer.freezeIn(this, task.packageName, task.userId)) {
+                store.remove(task.packageName, task.userId)
+                frozenStore.add(task)
+                notifyResult(task, true)
+            } else {
+                notifyResult(task, false)
+            }
+            changed = true
+        }
+        return changed
+    }
+
+    /** 熄屏时长是否已经够、并且屏幕确实还黑着 */
+    private fun screenOffDue(): Boolean {
+        if (screenSwept) return false
+        if (!FreezePrefs.screenOffEnabled(this)) return false
+        val seconds = FreezePrefs.screenOffSeconds(this)
+        if (seconds <= 0) return false
+        if (screenOffAt <= 0L) return false
+        val power = getSystemService(PowerManager::class.java)
+        if (power?.isInteractive == true) return false
+        return SystemClock.elapsedRealtime() - screenOffAt >= seconds * 1000L
+    }
+
+    /**
+     * 熄屏到点：一次性把还在等的任务全部冻掉。
+     * 与「进程结束再冻」不同，这里不看进程状态——屏幕都熄了，用户已经不在用它了。
+     */
+    private fun freezeAllForScreenOff(tasks: List<MonitorTask>): Boolean {
+        if (tasks.isEmpty()) return false
+        // Shizuku 还没就绪就先别标记，下一轮还能再试
+        if (!ShizukuState.ready()) ShizukuState.refresh()
+        if (!ShizukuState.ready()) return false
+        screenSwept = true
+        val waited = FreezePrefs.screenOffLabel(this)
+        var changed = false
+        tasks.forEach { task ->
+            val ok = Freezer.freezeIn(this, task.packageName, task.userId)
+            if (ok) {
+                store.remove(task.packageName, task.userId)
+                frozenStore.add(task)
+            }
+            notifyResult(task, ok, reason = "熄屏 $waited", silent = true)
+            changed = true
+        }
+        return changed
+    }
+
+    /** 点通知回到应用主页；已经在后台就把原任务调到前台，不重建界面 */
+    private fun contentIntent(): PendingIntent = PendingIntent.getActivity(
+        this,
+        0,
+        Intent(this, MainActivity::class.java).apply {
+            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        },
+        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+    )
+
+    private fun buildProgressNotification(count: Int): Notification {
+        val text = if (count > 0) {
+            "$count 个临时解冻应用，关闭后自动冻结"
+        } else {
+            "正在等待临时解冻的应用"
+        }
+        return NotificationCompat.Builder(this, CHANNEL_GUARD)
+            .setSmallIcon(R.drawable.ic_stat_pause)
+            .setContentTitle("知止守护中")
+            .setContentText(text)
+            .setOngoing(true)
+            .setOnlyAlertOnce(true)
+            .setSilent(true)
+            .setPriority(NotificationCompat.PRIORITY_MIN)
+            .setContentIntent(contentIntent())
+            .build()
+    }
+
+    private fun notifyResult(task: MonitorTask, ok: Boolean, reason: String? = null, silent: Boolean = false) {
+        val detail = reason?.let { "（$it）" } ?: ""
+        val text = when {
+            ok && reason != null -> "${task.label} $reason 后已恢复冻结"
+            ok -> "${task.label} 已关闭，已恢复冻结"
+            else -> "${task.label} 已关闭，但冻结失败"
+        }
+        val builder = NotificationCompat.Builder(this, CHANNEL_RESULT)
+            .setSmallIcon(R.drawable.ic_stat_pause)
+            .setContentTitle(if (ok) "已重新冻结$detail" else "回冻失败")
+            .setContentText(text)
+            .setAutoCancel(true)
+            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+            .setContentIntent(contentIntent())
+        if (silent) builder.setSilent(true)
+        val notification = builder.build()
+        runCatching {
+            NotificationManagerCompat.from(this).notify((task.key + ok).hashCode(), notification)
+        }
+    }
+
+    companion object {
+        private const val NOTIFICATION_ID = 4310
+        private const val CHANNEL_GUARD = "zn_guard"
+        private const val CHANNEL_RESULT = "zn_result"
+
+        fun ensureChannels(context: Context) {
+            val manager = context.getSystemService(NotificationManager::class.java) ?: return
+            if (manager.getNotificationChannel(CHANNEL_GUARD) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL_GUARD, "后台守护", NotificationManager.IMPORTANCE_LOW).apply {
+                        description = "临时解冻应用的守护状态"
+                        setShowBadge(false)
+                    }
+                )
+            }
+            if (manager.getNotificationChannel(CHANNEL_RESULT) == null) {
+                manager.createNotificationChannel(
+                    NotificationChannel(CHANNEL_RESULT, "重新冻结提醒", NotificationManager.IMPORTANCE_DEFAULT).apply {
+                        description = "应用关闭并被重新冻结时提醒"
+                    }
+                )
+            }
+        }
+
+        fun start(context: Context) {
+            val intent = Intent(context, ReFreezeService::class.java)
+            runCatching { ContextCompat.startForegroundService(context, intent) }
+        }
+
+        fun stop(context: Context) {
+            runCatching { context.stopService(Intent(context, ReFreezeService::class.java)) }
+        }
+    }
+}

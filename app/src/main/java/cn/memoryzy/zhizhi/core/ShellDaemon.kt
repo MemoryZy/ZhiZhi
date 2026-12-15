@@ -1,0 +1,142 @@
+package cn.memoryzy.zhizhi.core
+
+import android.content.Context
+import android.util.Base64
+import cn.memoryzy.zhizhi.R
+
+/**
+ * 通过 Shizuku 在 /data/local/tmp 里跑一个独立的 shell 守护进程。
+ *
+ * 知止自己的进程（包括前台服务）在国产 ROM 上划掉卡片时会被连带杀掉，
+ * 而 shell 守护进程的父进程是 init，跟知止无关，所以即使知止被划掉，
+ * 回冻逻辑仍然在跑。App 只负责同步任务列表、读取回冻结果。
+ */
+object ShellDaemon {
+
+    private const val DIR = "/data/local/tmp/zhizhi"
+    private const val SCRIPT = "$DIR/guard.sh"
+    private const val TASKS = "$DIR/tasks"
+    private const val RESULTS = "$DIR/results"
+    private const val ENABLE = "$DIR/enable"
+
+    @Volatile private var installed = false
+    @Volatile private var lastPayload = ""
+    @Volatile private var lastCheckAt = 0L
+    @Volatile private var lastAlive = false
+
+    /** 写入守护脚本（幂等）。脚本换了会重装，并把还在跑旧脚本的守护进程停掉 */
+    fun install(context: Context): Boolean {
+        if (installed) return true
+        val script = runCatching {
+            context.resources.openRawResource(R.raw.guard).use { it.readBytes() }.decodeToString()
+        }.getOrNull() ?: return false
+
+        ShizukuShell.exec("mkdir -p $DIR 2>/dev/null")
+        // 旧守护进程可能还在执行旧脚本（例如分身把 userId 当 uid 用），先停掉再换新的
+        ShizukuShell.exec(
+            "if [ -f $DIR/pid ]; then kill \$(cat $DIR/pid) 2>/dev/null; fi; " +
+                "rm -f $DIR/pid; rm -rf $DIR/lock; rm -f $ENABLE; true"
+        )
+        if (!writeFile(SCRIPT, script)) return false
+        // 是否拉起守护由 sync 决定（它会 touch enable），这里只负责把脚本换成最新
+        ShizukuShell.exec("chmod 755 $SCRIPT 2>/dev/null; echo ok")
+        lastPayload = ""
+        lastAlive = false
+        lastCheckAt = 0L
+        installed = true
+        return true
+    }
+
+    /**
+     * 同步任务列表，并保证守护进程在跑。
+     * 每次只做必要动作：任务变化才写文件，运行状态最多每 4 秒查一次。
+     */
+    @Synchronized
+    fun sync(context: Context, tasks: List<MonitorTask>): Boolean {
+        if (!ShizukuState.ready()) ShizukuState.refresh()
+        if (!ShizukuState.ready()) return false
+        if (!installed && !install(context)) return false
+
+        // 每行：包名|用户ID|完整uid|保护到的时间戳(秒)|保留启用的用户列表
+        // 用户ID 直接给守护脚本，不让它从 uid 反推；uid 只用来判进程是否还活着。
+        // keep 是「知止确实要求冻结」的用户，剩下被连带禁用的用户由脚本恢复。
+        val records = FrozenStore(context).all()
+        val payload = tasks.joinToString("\n") { task ->
+            val uid = ProcessWatcher.uidOf(task.packageName, task.userId) ?: 0
+            val keep = buildSet {
+                add(task.userId)
+                records.filter { it.packageName == task.packageName }.forEach { add(it.userId) }
+            }.joinToString(",")
+            "${task.packageName}|${task.userId}|$uid|${task.protectUntil / 1000}|$keep"
+        }
+        if (payload != lastPayload) {
+            writeFile(TASKS, if (payload.isEmpty()) "" else "$payload\n")
+            lastPayload = payload
+            lastCheckAt = 0L
+            lastAlive = false
+        }
+
+        if (tasks.isEmpty()) {
+            ShizukuShell.exec("rm -f $ENABLE")
+            lastAlive = false
+            return true
+        }
+
+        ShizukuShell.exec("touch $ENABLE")
+
+        val now = System.currentTimeMillis()
+        if (lastAlive && now - lastCheckAt < 4_000L) return true
+        lastCheckAt = now
+        lastAlive = isRunning() || startDaemon()
+        return lastAlive
+    }
+
+    /** 读取并清空回冻结果：包名 / 用户 / 是否成功 */
+    fun drain(): List<Triple<String, Int, Boolean>> {
+        val result = ShizukuShell.exec(
+            "if [ -s $RESULTS ]; then mv $RESULTS $RESULTS.tmp; cat $RESULTS.tmp; rm -f $RESULTS.tmp; fi"
+        )
+        if (!result.ok || result.out.isBlank()) return emptyList()
+        return result.out.lines().mapNotNull { raw ->
+            val line = raw.trim()
+            val parts = line.split('|')
+            if (parts.size < 3) return@mapNotNull null
+            val userId = parts[1].toIntOrNull() ?: 0
+            Triple(parts[0], userId, parts[2].equals("OK", ignoreCase = true))
+        }
+    }
+
+    /** 守护进程是否存活 */
+    fun isRunning(): Boolean {
+        val pid = ShizukuShell.exec("cat $DIR/pid 2>/dev/null").out.trim()
+        if (pid.isEmpty() || !pid.all { it.isDigit() }) return false
+        return ShizukuShell.exec("kill -0 $pid 2>/dev/null && echo 1 || echo 0").out.trim() == "1"
+    }
+
+    /** 停止守护进程（任务清空后调用） */
+    fun stop() {
+        ShizukuShell.exec("rm -f $ENABLE; rm -f $DIR/pid")
+        lastAlive = false
+    }
+
+    @Synchronized
+    private fun startDaemon(): Boolean {
+        // 用 setsid 脱离会话，避免知止进程退出时被一起带走；
+        // 起之前先按 pid 文件把上一任停掉、清掉锁，保证同一时刻只有一个守护在跑
+        ShizukuShell.exec(
+            "_p=\$(cat $DIR/pid 2>/dev/null); " +
+                "if [ -n \"\$_p\" ] && kill -0 \$_p 2>/dev/null; then kill \$_p 2>/dev/null; sleep 0.5; fi; " +
+                "rm -f $DIR/pid; rm -rf $DIR/lock; cd $DIR || exit 1; " +
+                "if command -v setsid >/dev/null 2>&1; then " +
+                "setsid sh ./guard.sh >>guard.log 2>&1 </dev/null & " +
+                "else sh ./guard.sh >>guard.log 2>&1 </dev/null & fi; echo started"
+        )
+        Thread.sleep(500)
+        return isRunning()
+    }
+
+    private fun writeFile(path: String, content: String): Boolean {
+        val encoded = Base64.encodeToString(content.toByteArray(), Base64.NO_WRAP)
+        return ShizukuShell.exec("printf '%s' '$encoded' | base64 -d > $path 2>/dev/null").ok
+    }
+}

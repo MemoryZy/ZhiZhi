@@ -1,0 +1,26 @@
+# Gradle
+.gradle/
+build/
+!gradle/wrapper/gradle-wrapper.jar
+
+# 本机配置与签名材料，不入库
+local.properties
+*.jks
+*.keystore
+signing.properties
+
+# IDE
+.idea/
+*.iml
+.DS_Store
+/captures
+
+# 构建与运行产物
+.kotlin/
+.cxx/
+.externalNativeBuild/
+*.apk
+*.aab
+*.ap_
+*.dex
+*.log
