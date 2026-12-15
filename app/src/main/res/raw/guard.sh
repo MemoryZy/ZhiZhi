@@ -1,16 +1,16 @@
 #!/system/bin/sh
-# 栖迟 后台回冻守护 v6（1.0.86）
-# 由 Shizuku 以 shell 身份拉起，独立于栖迟 App 进程
+# 知止 后台回冻守护 v6
+# 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v6：进程活着但任务卡已被划掉（缓存进程残留）也要回冻，并顺手 force-stop
 
 export PATH=/system/bin:/system/xbin:$PATH
-D=/data/local/tmp/qichi
+D=/data/local/tmp/zhizhi
 T=$D/tasks
 R=$D/results
 L=$D/guard.log
 
 # 每行任务格式：包名|用户ID|完整uid|保护到的时间戳(秒)|保留启用的用户列表
-# 用户ID 由栖迟直接给出，不再从 uid 反推，避免算错用户去冻别的东西。
+# 用户ID 由知止直接给出，不再从 uid 反推，避免算错用户去冻别的东西。
 
 # $1=包名 $2=完整uid $3=用户ID
 alive() {

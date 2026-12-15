@@ -40,9 +40,9 @@ $env:JAVA_HOME = "<JDK 17+ 路径>"
 签名材料不入库。在本机 `local.properties` 中登记，或在同名环境变量中提供：
 
 ```properties
-signing.storeFile=zhining.jks
+signing.storeFile=zhizhi.jks
 signing.storePassword=***
-signing.keyAlias=***
+signing.keyAlias=zhizhi
 signing.keyPassword=***
 ```
 
