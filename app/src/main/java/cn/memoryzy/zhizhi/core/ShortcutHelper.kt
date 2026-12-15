@@ -2,6 +2,7 @@ package cn.memoryzy.zhizhi.core
 
 import android.content.Context
 import android.content.Intent
+import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Icon
 import androidx.core.content.getSystemService
 import cn.memoryzy.zhizhi.ShortcutLaunchActivity
@@ -31,13 +32,11 @@ object ShortcutHelper {
             .setLongLabel(label)
             .setIntent(intent)
 
-        // 用按屏幕密度渲染的大图，启动器铺满 108dp 时不再放大发虚
-        IconCache.shortcutArt(context, item.packageName)?.let { art ->
-            builder.setIcon(
-                if (art.adaptive) Icon.createWithAdaptiveBitmap(art.bitmap)
-                else Icon.createWithBitmap(art.bitmap)
-            )
-        }
+        // 图标：自适应图标直接引用目标应用的图标资源，启动器按原生规则绘制，
+        // 大小与清晰度都跟桌面上原图标一致；其余情况退回按屏幕密度渲染的大图。
+        val icon = dynamicIcon(context, item.packageName)
+            ?: IconCache.shortcutArt(context, item.packageName)?.let { Icon.createWithBitmap(it) }
+        icon?.let { builder.setIcon(it) }
 
         return try {
             if (manager.requestPinShortcut(builder.build(), null)) Result.PINNED else Result.FAILED
@@ -45,4 +44,15 @@ object ShortcutHelper {
             Result.FAILED
         }
     }
+
+    /**
+     * 自适应图标（分层矢量）直接用资源引用：位图化再交给启动器，会被再缩放一次，
+     * 图形比原生大一圈且边缘发虚。
+     */
+    private fun dynamicIcon(context: Context, packageName: String): Icon? = runCatching {
+        val info = context.packageManager.getApplicationInfo(packageName, 0)
+        if (info.icon == 0) return null
+        val drawable = context.createPackageContext(packageName, 0).getDrawable(info.icon)
+        if (drawable is AdaptiveIconDrawable) Icon.createWithResource(packageName, info.icon) else null
+    }.getOrNull()
 }
