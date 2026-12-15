@@ -486,7 +486,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val message = when (result) {
                 ShortcutHelper.Result.PINNED -> "已提交快捷方式，请确认添加到桌面"
                 ShortcutHelper.Result.UNSUPPORTED -> "当前桌面不支持快捷方式，请换用支持该功能的桌面"
-                ShortcutHelper.Result.FAILED -> "创建快捷方式失败"
+                ShortcutHelper.Result.FAILED -> "创建快捷方式失败，请先删除桌面上的旧图标再试"
             }
             _state.update { it.copy(message = message) }
         }

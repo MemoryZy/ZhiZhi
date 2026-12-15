@@ -2,7 +2,6 @@ package cn.memoryzy.zhizhi.core
 
 import android.content.Context
 import android.content.Intent
-import android.graphics.drawable.AdaptiveIconDrawable
 import android.graphics.drawable.Icon
 import androidx.core.content.getSystemService
 import cn.memoryzy.zhizhi.ShortcutLaunchActivity
@@ -32,27 +31,23 @@ object ShortcutHelper {
             .setLongLabel(label)
             .setIntent(intent)
 
-        // 图标：自适应图标直接引用目标应用的图标资源，启动器按原生规则绘制，
-        // 大小与清晰度都跟桌面上原图标一致；其余情况退回按屏幕密度渲染的大图。
-        val icon = dynamicIcon(context, item.packageName)
-            ?: IconCache.shortcutArt(context, item.packageName)?.let { Icon.createWithBitmap(it) }
-        icon?.let { builder.setIcon(it) }
+        // 图标用按屏幕密度渲染的大图：96px 的列表缩略图被启动器铺开后会发虚。
+        // 这里只传位图，不引用目标应用的图标资源——跨包资源图标会被系统校验拒绝，
+        // 表现为第一条能建、后面的全部失败。
+        IconCache.shortcutArt(context, item.packageName)?.let {
+            builder.setIcon(Icon.createWithBitmap(it))
+        }
 
         return try {
-            if (manager.requestPinShortcut(builder.build(), null)) Result.PINNED else Result.FAILED
+            if (manager.requestPinShortcut(builder.build(), null)) {
+                Result.PINNED
+            } else {
+                // 桌面刚处理完上一次请求时偶发返回 false，稍等再试一次
+                Thread.sleep(400)
+                if (manager.requestPinShortcut(builder.build(), null)) Result.PINNED else Result.FAILED
+            }
         } catch (t: Throwable) {
             Result.FAILED
         }
     }
-
-    /**
-     * 自适应图标（分层矢量）直接用资源引用：位图化再交给启动器，会被再缩放一次，
-     * 图形比原生大一圈且边缘发虚。
-     */
-    private fun dynamicIcon(context: Context, packageName: String): Icon? = runCatching {
-        val info = context.packageManager.getApplicationInfo(packageName, 0)
-        if (info.icon == 0) return null
-        val drawable = context.createPackageContext(packageName, 0).getDrawable(info.icon)
-        if (drawable is AdaptiveIconDrawable) Icon.createWithResource(packageName, info.icon) else null
-    }.getOrNull()
 }
