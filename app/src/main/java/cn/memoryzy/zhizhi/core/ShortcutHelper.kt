@@ -3,7 +3,6 @@ package cn.memoryzy.zhizhi.core
 import android.content.Context
 import android.content.Intent
 import android.graphics.drawable.Icon
-import androidx.compose.ui.graphics.asAndroidBitmap
 import androidx.core.content.getSystemService
 import cn.memoryzy.zhizhi.ShortcutLaunchActivity
 
@@ -27,13 +26,17 @@ object ShortcutHelper {
             putExtra(ShortcutLaunchActivity.EXTRA_LABEL, baseLabel(item.label))
         }
 
-        val builder = android.content.pm.ShortcutInfo.Builder(context, "zn-${item.packageName}-${item.userId}")
+        val builder = android.content.pm.ShortcutInfo.Builder(context, "zz-${item.packageName}-${item.userId}")
             .setShortLabel(label)
             .setLongLabel(label)
             .setIntent(intent)
 
-        IconCache.icon(context, item.packageName)?.let {
-            builder.setIcon(Icon.createWithBitmap(it.asAndroidBitmap()))
+        // 用按屏幕密度渲染的大图，启动器铺满 108dp 时不再放大发虚
+        IconCache.shortcutArt(context, item.packageName)?.let { art ->
+            builder.setIcon(
+                if (art.adaptive) Icon.createWithAdaptiveBitmap(art.bitmap)
+                else Icon.createWithBitmap(art.bitmap)
+            )
         }
 
         return try {
