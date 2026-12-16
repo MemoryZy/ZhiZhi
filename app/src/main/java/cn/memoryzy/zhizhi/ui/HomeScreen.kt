@@ -271,7 +271,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     .fillMaxSize()
             ) {
                 Header(
-                    alive = binderAlive,
                     granted = granted,
                     query = state.query,
                     searchOpen = searchOpen,
@@ -285,7 +284,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         searchOpen = false
                         viewModel.setQuery("")
                     },
-                    onClick = { shizukuInfoOpen = true },
                     onMenu = {
                         searchOpen = false
                         viewModel.setQuery("")
@@ -318,7 +316,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                                     Toast.makeText(context, "未找到 Shizuku，请先安装并启动", Toast.LENGTH_SHORT).show()
                                 }
                             },
-                            onRefresh = { ShizukuState.refresh() }
+                            onRefresh = { ShizukuState.refresh() },
+                            onInfo = { shizukuInfoOpen = true }
                         )
                     }
                 } else {
@@ -329,6 +328,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                             .weight(1f)
                             .background(MaterialTheme.colorScheme.background)
                     ) {
+                        // 与上方标签行拉开距离，列表不贴着顶栏
+                        Spacer(Modifier.height(14.dp))
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.weight(1f),
@@ -593,7 +594,6 @@ private fun Modifier.rightSwipeToOpen(enabled: Boolean, onOpen: () -> Unit): Mod
  */
 @Composable
 private fun Header(
-    alive: Boolean,
     granted: Boolean,
     query: String,
     searchOpen: Boolean,
@@ -604,7 +604,6 @@ private fun Header(
     onQuery: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
-    onClick: () -> Unit,
     onMenu: () -> Unit
 ) {
     val circleBg = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
@@ -654,17 +653,16 @@ private fun Header(
                 modifier = Modifier.weight(1f)
             )
         } else if (granted) {
-            // 胶囊占住中间整段，两段等宽，宽度随屏幕自适应
+            // 胶囊铺满中间整段，两侧各留 14dp，既不贴着按钮也不会显得空
             TabCapsule(
                 labels = labels,
                 counts = counts,
                 pagerState = pagerState,
                 onSelect = onSelect,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .weight(1f)
+                    .padding(horizontal = 14.dp)
             )
-            Spacer(Modifier.width(10.dp))
-            ShizukuBadge(alive, granted, onClick)
-            Spacer(Modifier.width(10.dp))
             Box(
                 Modifier
                     .size(40.dp)
@@ -681,9 +679,8 @@ private fun Header(
                 )
             }
         } else {
-            // 未授权时列表还没出来，搜索按钮一并收起，只留状态点
+            // 未授权时列表还没出来，顶栏只留菜单
             Spacer(Modifier.weight(1f))
-            ShizukuBadge(alive, granted, onClick)
         }
     }
 }
@@ -849,40 +846,13 @@ private fun HeaderSearchField(
     }
 }
 
-/** 顶部状态灯：与菜单、搜索同尺寸的圆钮，只留一颗圆点表达连接状态，点开看详情 */
 @Composable
-private fun ShizukuBadge(alive: Boolean, granted: Boolean, onClick: () -> Unit) {
-    val tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
-    // 圆点固定红绿语义：授权绿、未授权红，深色模式下各用一档更亮的同色相
-    val dark = MaterialTheme.colorScheme.background.luminance() < 0.4f
-    val dotColor = when {
-        granted && dark -> Color(0xFF4CC97F)
-        granted -> Color(0xFF2E9E5B)
-        dark -> Color(0xFFEB6B6B)
-        else -> Color(0xFFE05555)
-    }
-    // 可点的就是这枚圆钮，水波纹跟着圆形轮廓走，不会溢出成方角
-    Box(
-        Modifier
-            .size(40.dp)
-            .clip(CircleShape)
-            // 底色跟菜单、搜索两个圆钮一致，状态只靠圆点颜色表达
-            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-            .border(1.dp, tint.copy(alpha = 0.32f), CircleShape)
-            .clickable(onClick = onClick),
-        contentAlignment = Alignment.Center
-    ) {
-        Box(
-            Modifier
-                .size(9.dp)
-                .clip(CircleShape)
-                .background(dotColor)
-        )
-    }
-}
-
-@Composable
-private fun PermissionCard(alive: Boolean, onPrimary: () -> Unit, onRefresh: () -> Unit) {
+private fun PermissionCard(
+    alive: Boolean,
+    onPrimary: () -> Unit,
+    onRefresh: () -> Unit,
+    onInfo: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(24.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -933,6 +903,13 @@ private fun PermissionCard(alive: Boolean, onPrimary: () -> Unit, onRefresh: () 
                     fontSize = 13.sp,
                     color = MaterialTheme.colorScheme.primary,
                     modifier = Modifier.clickable(onClick = onRefresh).padding(vertical = 8.dp)
+                )
+                Spacer(Modifier.width(16.dp))
+                Text(
+                    "使用说明",
+                    fontSize = 13.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.clickable(onClick = onInfo).padding(vertical = 8.dp)
                 )
             }
         }
