@@ -275,6 +275,10 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     granted = granted,
                     query = state.query,
                     searchOpen = searchOpen,
+                    labels = filters.map { it.label },
+                    counts = filters.map { state.appsFor(it).size },
+                    pagerState = pagerState,
+                    onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
                     onQuery = viewModel::setQuery,
                     onOpenSearch = { searchOpen = true },
                     onCloseSearch = {
@@ -287,6 +291,12 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         viewModel.setQuery("")
                         scope.launch { drawerState.open() }
                     }
+                )
+
+                // 标题行与列表之间一条极淡的分界线，收住顶栏
+                HorizontalDivider(
+                    thickness = 0.8.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                 )
 
                 if (!granted) {
@@ -312,16 +322,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         )
                     }
                 } else {
-                    // 分段胶囊紧跟标题行，标签与应用数量合并展示
-                    TabBar(
-                        labels = filters.map { it.label },
-                        counts = filters.map { state.appsFor(it).size },
-                        pagerState = pagerState,
-                        onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
-                        hint = if (state.tasks.isNotEmpty()) "守护中 ${state.tasks.size}" else null
-                    )
-
-                    // 列表区回到页面底色：与上方标题、标签页所在表面色形成分层
+                    // 列表区回到页面底色：与上方标题行所在表面色形成分层
                     Column(
                         Modifier
                             .fillMaxWidth()
@@ -587,8 +588,8 @@ private fun Modifier.rightSwipeToOpen(enabled: Boolean, onOpen: () -> Unit): Mod
 /* ---------------- 顶部 ---------------- */
 
 /**
- * 顶栏：左边菜单按钮 + 字标，右边 Shizuku 徽标 + 搜索按钮。
- * 点搜索按钮时整行让位给搜索框，返回或失焦后恢复常态。
+ * 顶栏：左边菜单按钮，中间分段胶囊（标签与应用数量合并），右边状态点与搜索按钮。
+ * 点搜索按钮时中间让位给搜索框，返回或失焦后恢复常态。
  */
 @Composable
 private fun Header(
@@ -596,6 +597,10 @@ private fun Header(
     granted: Boolean,
     query: String,
     searchOpen: Boolean,
+    labels: List<String>,
+    counts: List<Int>,
+    pagerState: PagerState,
+    onSelect: (Int) -> Unit,
     onQuery: (String) -> Unit,
     onOpenSearch: () -> Unit,
     onCloseSearch: () -> Unit,
@@ -617,11 +622,11 @@ private fun Header(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(50.dp)
+            .height(56.dp)
             .padding(start = 10.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // 菜单：淡圆形底衬，和字标之间留足间距
+        // 菜单：淡圆形底衬，与胶囊之间留出间距
         Box(
             Modifier
                 .size(40.dp)
@@ -637,21 +642,10 @@ private fun Header(
                 modifier = Modifier.size(21.dp)
             )
         }
-        Spacer(Modifier.width(16.dp))
-        Text(
-            text = "知止",
-            fontFamily = TitleFont,
-            fontSize = 22.sp,
-            lineHeight = 28.sp,
-            letterSpacing = 3.sp,
-            fontWeight = FontWeight.SemiBold,
-            // 标题走中性墨色，不跟主题色
-            color = MaterialTheme.colorScheme.onSurface
-        )
+        Spacer(Modifier.width(12.dp))
 
         if (showingField) {
-            // 搜索框只在字标右侧这一截铺开，菜单和标题始终露着
-            Spacer(Modifier.width(18.dp))
+            // 搜索框占住中间整段，菜单始终露着
             HeaderSearchField(
                 query = query,
                 onQuery = onQuery,
@@ -659,28 +653,37 @@ private fun Header(
                 open = searchOpen,
                 modifier = Modifier.weight(1f)
             )
+        } else if (granted) {
+            // 胶囊占住中间整段，两段等宽，宽度随屏幕自适应
+            TabCapsule(
+                labels = labels,
+                counts = counts,
+                pagerState = pagerState,
+                onSelect = onSelect,
+                modifier = Modifier.weight(1f)
+            )
+            Spacer(Modifier.width(10.dp))
+            ShizukuBadge(alive, granted, onClick)
+            Spacer(Modifier.width(10.dp))
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(circleBg)
+                    .clickable(onClick = onOpenSearch),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Search,
+                    contentDescription = "搜索",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(20.dp)
+                )
+            }
         } else {
+            // 未授权时列表还没出来，搜索按钮一并收起，只留状态点
             Spacer(Modifier.weight(1f))
             ShizukuBadge(alive, granted, onClick)
-            // 未授权时列表还没出来，搜索按钮一起收起来
-            if (granted) {
-                Spacer(Modifier.width(14.dp))
-                Box(
-                    Modifier
-                        .size(40.dp)
-                        .clip(CircleShape)
-                        .background(circleBg)
-                        .clickable(onClick = onOpenSearch),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = "搜索",
-                        tint = MaterialTheme.colorScheme.onSurface,
-                        modifier = Modifier.size(20.dp)
-                    )
-                }
-            }
         }
     }
 }
@@ -846,7 +849,7 @@ private fun HeaderSearchField(
     }
 }
 
-/** 顶部状态灯：跟着主题色走的细描边胶囊 + 圆点 + 一行小字；未授权时换成主题的错误色 */
+/** 顶部状态灯：与菜单、搜索同尺寸的圆钮，只留一颗圆点表达连接状态，点开看详情 */
 @Composable
 private fun ShizukuBadge(alive: Boolean, granted: Boolean, onClick: () -> Unit) {
     val tint = if (granted) MaterialTheme.colorScheme.primary else MaterialTheme.colorScheme.error
@@ -858,38 +861,23 @@ private fun ShizukuBadge(alive: Boolean, granted: Boolean, onClick: () -> Unit) 
         dark -> Color(0xFFEB6B6B)
         else -> Color(0xFFE05555)
     }
-    val shape = RoundedCornerShape(percent = 50)
-    // 可点的就是这圈胶囊，水波纹跟着胶囊的椭圆轮廓走，不会溢出成方角
+    // 可点的就是这枚圆钮，水波纹跟着圆形轮廓走，不会溢出成方角
     Box(
-        Modifier.height(31.dp).padding(horizontal = 2.dp),
+        Modifier
+            .size(40.dp)
+            .clip(CircleShape)
+            // 底色跟菜单、搜索两个圆钮一致，状态只靠圆点颜色表达
+            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
+            .border(1.dp, tint.copy(alpha = 0.32f), CircleShape)
+            .clickable(onClick = onClick),
         contentAlignment = Alignment.Center
     ) {
-        Row(
+        Box(
             Modifier
-                .height(31.dp)
-                .clip(shape)
-                // 底色跟菜单、搜索两个圆钮一致，状态只靠圆点和文字颜色表达
-                .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f))
-                .border(1.dp, tint.copy(alpha = 0.32f), shape)
-                .clickable(onClick = onClick)
-                .padding(horizontal = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .size(6.dp)
-                    .clip(CircleShape)
-                    .background(dotColor)
-            )
-            Spacer(Modifier.width(6.dp))
-            Text(
-                "Shizuku",
-                fontSize = 12.5.sp,
-                fontWeight = FontWeight.Medium,
-                letterSpacing = 0.2.sp,
-                color = tint
-            )
-        }
+                .size(9.dp)
+                .clip(CircleShape)
+                .background(dotColor)
+        )
     }
 }
 
@@ -969,16 +957,16 @@ private fun PrimaryPill(text: String, onClick: () -> Unit) {
 }
 
 /**
- * 顶部分段胶囊：一个浅色胶囊槽，内置跟着手势平移到选中段的滑块。
- * 标签与数量放在同一段里，省掉单独一行统计；右侧只在有任务时提示守护数。
+ * 分段胶囊：浅槽内嵌滑块，滑块位置直接跟随分页器偏移量，拖动列表时连续平移。
+ * 标签与数量合在同一段里，宽度由外部给出的空间决定，窄屏也不会挤掉右侧按钮。
  */
 @Composable
-private fun TabBar(
+private fun TabCapsule(
     labels: List<String>,
     counts: List<Int>,
     pagerState: PagerState,
     onSelect: (Int) -> Unit,
-    hint: String?
+    modifier: Modifier = Modifier
 ) {
     val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
         .coerceIn(0f, (labels.size - 1).toFloat())
@@ -986,34 +974,25 @@ private fun TabBar(
     val trackColor = MaterialTheme.colorScheme.background
     val thumbColor = MaterialTheme.colorScheme.surface
     val thumbLine = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
-    val baseLine = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-    val segmentWidth = 92.dp
 
-    Column(Modifier.fillMaxWidth()) {
-        Row(
+    BoxWithConstraints(
+        modifier
+            .height(34.dp)
+            .clip(CircleShape)
+            .background(trackColor)
+            .padding(3.dp)
+    ) {
+        val segmentWidth = maxWidth / labels.size
+        // 滑块：位置直接跟随 pager 的偏移量，拖动时连续平移
+        Box(
             Modifier
-                .fillMaxWidth()
-                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
-            verticalAlignment = Alignment.CenterVertically
-        ) {
-            Box(
-                Modifier
-                    .width(segmentWidth * labels.size + 6.dp)
-                    .height(36.dp)
-                    .clip(CircleShape)
-                    .background(trackColor)
-                    .padding(3.dp)
-            ) {
-                // 滑块：位置直接跟随 pager 的偏移量，拖动时连续平移
-                Box(
-                    Modifier
-                        .offset(x = segmentWidth * position)
-                        .width(segmentWidth)
-                        .fillMaxHeight()
-                        .clip(CircleShape)
-                        .background(thumbColor)
-                        .border(0.8.dp, thumbLine, CircleShape)
-                )
+                .offset(x = segmentWidth * position)
+                .width(segmentWidth)
+                .fillMaxHeight()
+                .clip(CircleShape)
+                .background(thumbColor)
+                .border(0.8.dp, thumbLine, CircleShape)
+        )
                 Row(Modifier.fillMaxSize()) {
                     labels.forEachIndexed { index, label ->
                         val weight = (1f - abs(position - index)).coerceIn(0f, 1f)
@@ -1049,19 +1028,6 @@ private fun TabBar(
                         }
                     }
                 }
-            }
-
-            Spacer(Modifier.weight(1f))
-
-            if (hint != null) {
-                Text(
-                    hint,
-                    fontSize = 11.5.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        }
-        HorizontalDivider(thickness = 0.8.dp, color = baseLine)
     }
 }
 
