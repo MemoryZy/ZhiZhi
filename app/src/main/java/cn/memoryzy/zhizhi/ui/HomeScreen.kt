@@ -299,34 +299,39 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     }
                 )
 
-                // 标题行与列表之间一条极淡的分界线，收住顶栏
-                HorizontalDivider(
-                    thickness = 0.8.dp,
-                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
-                )
-
+                // 分界线不再紧贴标题行：让标题行与下方留白连成一块，视觉上顶栏更高
                 if (!granted) {
                     // 未授权时先把 Shizuku 这一关过掉：列表、标签、搜索都不出现
-                    Box(
+                    Column(
                         Modifier
                             .fillMaxWidth()
                             .weight(1f)
                             .background(MaterialTheme.colorScheme.background)
-                            .padding(start = 20.dp, end = 20.dp, bottom = 56.dp),
-                        contentAlignment = Alignment.Center
                     ) {
-                        PermissionCard(
-                            alive = binderAlive,
-                            onPrimary = {
-                                if (binderAlive) {
-                                    ShizukuState.requestPermission()
-                                } else if (!openShizuku(context)) {
-                                    Toast.makeText(context, "未找到 Shizuku，请先安装并启动", Toast.LENGTH_SHORT).show()
-                                }
-                            },
-                            onRefresh = { ShizukuState.refresh() },
-                            onInfo = { shizukuInfoOpen = true }
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                         )
+                        Box(
+                            Modifier
+                                .fillMaxWidth()
+                                .weight(1f)
+                                .padding(start = 20.dp, end = 20.dp, bottom = 56.dp),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            PermissionCard(
+                                alive = binderAlive,
+                                onPrimary = {
+                                    if (binderAlive) {
+                                        ShizukuState.requestPermission()
+                                    } else if (!openShizuku(context)) {
+                                        Toast.makeText(context, "未找到 Shizuku，请先安装并启动", Toast.LENGTH_SHORT).show()
+                                    }
+                                },
+                                onRefresh = { ShizukuState.refresh() },
+                                onInfo = { shizukuInfoOpen = true }
+                            )
+                        }
                     }
                 } else {
                     // 列表区回到页面底色：与上方标题行所在表面色形成分层
@@ -338,6 +343,11 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     ) {
                         // 与上方标签行拉开距离，列表不贴着顶栏
                         Spacer(Modifier.height(14.dp))
+                        // 分界线压到列表顶上，与标题行合为一整块
+                        HorizontalDivider(
+                            thickness = 0.8.dp,
+                            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                        )
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.weight(1f),

@@ -108,6 +108,16 @@ fun WhitelistScreen(
         DisplaySwitch(showWhitelist, onToggleShowWhitelist)
         Spacer(Modifier.height(18.dp))
 
+        // 列表自带小标题，说明下面这串是什么
+        Text(
+            "白名单",
+            fontSize = 13.sp,
+            letterSpacing = 0.6.sp,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.padding(start = 4.dp)
+        )
+        Spacer(Modifier.height(8.dp))
+
         if (entries.isEmpty()) {
             Box(
                 Modifier
@@ -165,13 +175,13 @@ private fun DisplaySwitch(checked: Boolean, onCheckedChange: (Boolean) -> Unit) 
             Column(Modifier.weight(1f)) {
                 Text(
                     "在列表中显示",
-                    fontSize = 14.sp,
+                    fontSize = 15.5.sp,
                     color = MaterialTheme.colorScheme.onSurface
                 )
                 Spacer(Modifier.height(3.dp))
                 Text(
                     "关闭后白名单应用不在主页出现",
-                    fontSize = 11.5.sp,
+                    fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

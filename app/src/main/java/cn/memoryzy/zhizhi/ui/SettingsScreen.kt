@@ -357,7 +357,22 @@ fun DrawerPanel(
             iconPainter = painterResource(R.drawable.ic_shield),
             title = "白名单",
             trailing = {
-                TrailingValue(if (whitelistCount == 0) "暂无" else "$whitelistCount 个")
+                // 数量走徽标，与熄屏时间同一套样式；没有条目时整块不出现
+                if (whitelistCount > 0) {
+                    Box(
+                        Modifier
+                            .clip(RoundedCornerShape(percent = 50))
+                            .background(MaterialTheme.colorScheme.onSurface.copy(alpha = 0.07f))
+                            .padding(horizontal = 8.dp, vertical = 2.dp)
+                    ) {
+                        Text(
+                            whitelistCount.toString(),
+                            fontSize = 11.sp,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                        )
+                    }
+                    Spacer(Modifier.width(6.dp))
+                }
                 TrailingArrow()
             },
             onClick = onOpenWhitelist
