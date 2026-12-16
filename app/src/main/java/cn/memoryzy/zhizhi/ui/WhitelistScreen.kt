@@ -14,6 +14,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -81,6 +82,8 @@ fun WhitelistScreen(
         ) {
             Box(
                 Modifier
+                    // 图标左缘与下方卡片左缘对齐：抵消圆形触控区的内缩
+                    .offset(x = (-9).dp)
                     .size(38.dp)
                     .clip(CircleShape)
                     .clickable(onClick = onBack),
@@ -93,7 +96,7 @@ fun WhitelistScreen(
                     modifier = Modifier.size(21.dp)
                 )
             }
-            Spacer(Modifier.width(10.dp))
+            Spacer(Modifier.width(2.dp))
             Text(
                 "白名单",
                 fontSize = 22.sp,
@@ -101,11 +104,6 @@ fun WhitelistScreen(
                 letterSpacing = 1.sp,
                 color = MaterialTheme.colorScheme.onBackground,
                 modifier = Modifier.weight(1f)
-            )
-            Text(
-                if (entries.isEmpty()) "暂无" else "${entries.size} 个",
-                fontSize = 12.5.sp,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
 
@@ -265,17 +263,22 @@ private fun WhitelistRow(packageName: String, label: String, onRemove: () -> Uni
                     overflow = TextOverflow.Ellipsis
                 )
             }
-            Spacer(Modifier.width(10.dp))
-            Text(
-                "移出",
-                fontSize = 13.sp,
-                fontWeight = FontWeight.Medium,
-                color = MaterialTheme.colorScheme.primary,
-                modifier = Modifier
-                    .clip(RoundedCornerShape(50))
+            Spacer(Modifier.width(8.dp))
+            // 移出做成实心主题色按钮，与列表里的冻结按钮区分开
+            Box(
+                Modifier
+                    .clip(RoundedCornerShape(percent = 50))
+                    .background(MaterialTheme.colorScheme.primary)
                     .clickable(onClick = onRemove)
-                    .padding(horizontal = 12.dp, vertical = 8.dp)
-            )
+                    .padding(horizontal = 14.dp, vertical = 7.dp)
+            ) {
+                Text(
+                    "移出",
+                    fontSize = 12.5.sp,
+                    fontWeight = FontWeight.Medium,
+                    color = MaterialTheme.colorScheme.onPrimary
+                )
+            }
         }
     }
 }

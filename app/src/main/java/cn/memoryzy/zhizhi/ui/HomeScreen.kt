@@ -235,7 +235,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
             ) {
                 DrawerPanel(
                     poem = poem,
-                    whitelistCount = state.whitelist.size,
                     onOpenWhitelist = {
                         scope.launch { drawerState.close() }
                         whitelistOpen = true
@@ -341,15 +340,11 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                             .weight(1f)
                             .background(MaterialTheme.colorScheme.background)
                     ) {
-                        // 与上方标签行拉开距离，列表不贴着顶栏
-                        Spacer(Modifier.height(14.dp))
-                        // 分界线压到列表顶上，与标题行合为一整块
+                        // 分界线紧跟标题行，留白交给列表内部承担：上划时元素在线下消失
                         HorizontalDivider(
                             thickness = 0.8.dp,
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                         )
-                        // 分界线之下再留一段空白，列表不贴着线
-                        Spacer(Modifier.height(10.dp))
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.weight(1f),
@@ -1124,8 +1119,8 @@ private fun AppListPage(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            // 底部留出悬浮刷新按钮的高度，最后一行不会被挡住
-            contentPadding = PaddingValues(top = 2.dp, bottom = 116.dp)
+            // 顶部留白算进滚动内容：首行位置不变，上划时从分界线处收起
+            contentPadding = PaddingValues(top = 24.dp, bottom = 116.dp)
         ) {
             if (state.loading && apps.isEmpty()) {
                 item { LoadingBlock() }
