@@ -665,70 +665,75 @@ private fun Header(
         }
     }
     val showingField = searchOpen || fieldAlive
-    Row(
+    // 胶囊按整行居中，两侧给菜单与搜索按钮留出位置，宽度不够时自己收窄
+    BoxWithConstraints(
         Modifier
             .fillMaxWidth()
             .height(60.dp)
-            .padding(start = 10.dp, end = 14.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .padding(start = 10.dp, end = 14.dp)
     ) {
-        // 菜单：淡圆形底衬，与胶囊之间留出间距
-        Box(
-            Modifier
-                .size(40.dp)
-                .clip(CircleShape)
-                .background(circleBg)
-                .clickable(onClick = onMenu),
-            contentAlignment = Alignment.Center
+        val roomForCapsule = (maxWidth / 2 - 88.dp) * 2
+        val capsuleWidth = roomForCapsule.coerceIn(152.dp, 208.dp)
+
+        Row(
+            Modifier.align(Alignment.CenterStart),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            Icon(
-                Icons.Rounded.Menu,
-                contentDescription = "侧边栏",
-                tint = MaterialTheme.colorScheme.onSurface,
-                modifier = Modifier.size(21.dp)
-            )
+            // 菜单：淡圆形底衬
+            Box(
+                Modifier
+                    .size(40.dp)
+                    .clip(CircleShape)
+                    .background(circleBg)
+                    .clickable(onClick = onMenu),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    Icons.Rounded.Menu,
+                    contentDescription = "侧边栏",
+                    tint = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.size(21.dp)
+                )
+            }
+            if (!showingField) {
+                Spacer(Modifier.width(8.dp))
+                // 左侧字标：只做标识，不参与点击
+                Text(
+                    text = "知止",
+                    fontFamily = TitleFont,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    letterSpacing = 1.5.sp,
+                    color = MaterialTheme.colorScheme.onSurface
+                )
+            }
         }
-        Spacer(Modifier.width(12.dp))
 
         if (showingField) {
-            // 搜索框占住中间整段，菜单始终露着
+            // 搜索框铺满菜单右侧，菜单始终露着
             HeaderSearchField(
                 query = query,
                 onQuery = onQuery,
                 onClose = onCloseSearch,
                 open = searchOpen,
-                modifier = Modifier.weight(1f)
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .fillMaxWidth()
+                    .padding(start = 48.dp)
             )
         } else if (granted) {
-            // 左侧字标：只做标识，不参与点击
-            Text(
-                text = "知止",
-                fontFamily = TitleFont,
-                fontSize = 19.sp,
-                fontWeight = FontWeight.SemiBold,
-                letterSpacing = 2.sp,
-                color = MaterialTheme.colorScheme.onSurface
+            TabCapsule(
+                labels = labels,
+                counts = counts,
+                pagerState = pagerState,
+                onSelect = onSelect,
+                modifier = Modifier
+                    .align(Alignment.Center)
+                    .width(capsuleWidth)
             )
-            Spacer(Modifier.width(14.dp))
-            // 胶囊定宽并居中，宁可短一些也不铺满整段
             Box(
                 Modifier
-                    .weight(1f)
-                    .padding(end = 12.dp),
-                contentAlignment = Alignment.Center
-            ) {
-                TabCapsule(
-                    labels = labels,
-                    counts = counts,
-                    pagerState = pagerState,
-                    onSelect = onSelect,
-                    modifier = Modifier
-                        .widthIn(max = 208.dp)
-                        .fillMaxWidth()
-                )
-            }
-            Box(
-                Modifier
+                    .align(Alignment.CenterEnd)
                     .size(40.dp)
                     .clip(CircleShape)
                     .background(circleBg)
@@ -742,9 +747,6 @@ private fun Header(
                     modifier = Modifier.size(20.dp)
                 )
             }
-        } else {
-            // 未授权时列表还没出来，顶栏只留菜单
-            Spacer(Modifier.weight(1f))
         }
     }
 }
