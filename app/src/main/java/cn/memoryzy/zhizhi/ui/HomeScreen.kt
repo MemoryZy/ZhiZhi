@@ -246,8 +246,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
         }
     ) {
         Scaffold(
-            // 标题行与标签页统一用表面色，与下方列表区的底色分层
-            containerColor = MaterialTheme.colorScheme.surface,
+            // 标题行与标签页压一层比卡片更亮的底色，列表区沉在页面底色上，形成三段层次
+            containerColor = MaterialTheme.colorScheme.surfaceVariant,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { padding ->
         Box(
