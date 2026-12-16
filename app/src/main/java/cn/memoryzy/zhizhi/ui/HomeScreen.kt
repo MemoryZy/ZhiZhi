@@ -340,7 +340,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                             .weight(1f)
                             .background(MaterialTheme.colorScheme.background)
                     ) {
-                        // 分界线紧跟标题行，留白交给列表内部承担：上划时元素在线下消失
+                        // 分界线与标题行之间留一小段，线条下移；留白仍算在标题区
+                        Spacer(Modifier.height(8.dp))
                         HorizontalDivider(
                             thickness = 0.8.dp,
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
@@ -1120,7 +1121,7 @@ private fun AppListPage(
             state = listState,
             modifier = Modifier.fillMaxSize(),
             // 顶部留白算进滚动内容：首行位置不变，上划时从分界线处收起
-            contentPadding = PaddingValues(top = 24.dp, bottom = 116.dp)
+            contentPadding = PaddingValues(top = 16.dp, bottom = 116.dp)
         ) {
             if (state.loading && apps.isEmpty()) {
                 item { LoadingBlock() }
