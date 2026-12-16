@@ -348,6 +348,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                             thickness = 0.8.dp,
                             color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
                         )
+                        // 分界线之下再留一段空白，列表不贴着线
+                        Spacer(Modifier.height(10.dp))
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.weight(1f),
@@ -669,7 +671,7 @@ private fun Header(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(64.dp)
+            .height(60.dp)
             .padding(start = 10.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
