@@ -363,32 +363,30 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     /**
      * 加入 / 移出白名单。白名单按包名生效，主应用和分身一起保护。
      * 加入时顺手把既有冻结撤掉——白名单的应用必须是真的可用，否则会出现
-     * 「列表标着白名单，实际却被冻着」的矛盾状态。
+     * 「列表标着白名单，实际却被冻着」的矛盾状态。这一步属于收尾处理，
+     * 提示里只讲加入白名单本身，不提解冻。
      */
     fun toggleWhitelist(item: AppItem) {
         viewModelScope.launch {
             _state.update { it.copy(busyKey = item.key) }
             val adding = withContext(Dispatchers.IO) { !whitelistStore.contains(item.packageName) }
-            val thawed = withContext(Dispatchers.IO) {
+            withContext(Dispatchers.IO) {
                 if (!adding) {
                     whitelistStore.remove(item.packageName)
-                    false
                 } else {
                     whitelistStore.add(item.packageName, baseLabel(item.label))
                     frozenStore.all()
                         .filter { it.packageName == item.packageName }
                         .forEach { frozenStore.remove(it.packageName, it.userId) }
-                    var any = false
                     AppScanner.users().forEach { user ->
                         if (Freezer.isEnabled(item.packageName, user.id) == false) {
-                            if (Freezer.unfreeze(item.packageName, user.id)) any = true
+                            Freezer.unfreeze(item.packageName, user.id)
                         }
                     }
                     store.all()
                         .filter { it.packageName == item.packageName }
                         .forEach { store.remove(it.packageName, it.userId) }
                     ShellDaemon.sync(getApplication(), store.all())
-                    any
                 }
             }
             val whitelist = withContext(Dispatchers.IO) { whitelistStore.packages() }
@@ -396,10 +394,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             refresh()
             _state.update {
                 it.copy(
-                    message = when {
-                        !adding -> "已将 ${baseLabel(item.label)} 移出白名单"
-                        thawed -> "已将 ${baseLabel(item.label)} 加入白名单，并解除原有冻结"
-                        else -> "已将 ${baseLabel(item.label)} 加入白名单"
+                    message = if (adding) {
+                        "已将 ${baseLabel(item.label)} 加入白名单"
+                    } else {
+                        "已将 ${baseLabel(item.label)} 移出白名单"
                     }
                 )
             }
