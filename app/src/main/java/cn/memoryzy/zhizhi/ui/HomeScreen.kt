@@ -699,7 +699,17 @@ private fun Header(
                 modifier = Modifier.weight(1f)
             )
         } else if (granted) {
-            // 胶囊铺满中间整段，两侧各留 14dp，既不贴着按钮也不会显得空
+            // 左侧字标：只做标识，不参与点击
+            Text(
+                text = "知止",
+                fontFamily = TitleFont,
+                fontSize = 19.sp,
+                fontWeight = FontWeight.SemiBold,
+                letterSpacing = 2.sp,
+                color = MaterialTheme.colorScheme.onSurface
+            )
+            Spacer(Modifier.width(14.dp))
+            // 胶囊居中铺在字标与搜索按钮之间，两段文字各自居中
             TabCapsule(
                 labels = labels,
                 counts = counts,
@@ -707,7 +717,7 @@ private fun Header(
                 onSelect = onSelect,
                 modifier = Modifier
                     .weight(1f)
-                    .padding(horizontal = 14.dp)
+                    .padding(end = 12.dp)
             )
             Box(
                 Modifier
