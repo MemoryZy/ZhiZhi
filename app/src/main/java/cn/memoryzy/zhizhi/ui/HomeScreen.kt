@@ -621,7 +621,7 @@ private fun Header(
     Row(
         Modifier
             .fillMaxWidth()
-            .height(56.dp)
+            .height(64.dp)
             .padding(start = 10.dp, end = 14.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
