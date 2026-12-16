@@ -246,7 +246,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
         }
     ) {
         Scaffold(
-            containerColor = MaterialTheme.colorScheme.background,
+            // 标题行与标签页统一用表面色，与下方列表区的底色分层
+            containerColor = MaterialTheme.colorScheme.surface,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { padding ->
         Box(
@@ -294,6 +295,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         Modifier
                             .fillMaxWidth()
                             .weight(1f)
+                            .background(MaterialTheme.colorScheme.background)
                             .padding(start = 20.dp, end = 20.dp, bottom = 56.dp),
                         contentAlignment = Alignment.Center
                     ) {
@@ -317,26 +319,34 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } }
                     )
 
-                    CountRow(
-                        count = state.appsFor(filters[pagerState.currentPage]).size,
-                        frozen = state.frozenCount,
-                        guarding = state.tasks.size
-                    )
-
-                    HorizontalPager(
-                        state = pagerState,
-                        modifier = Modifier.weight(1f),
-                        verticalAlignment = Alignment.Top
-                    ) { page ->
-                        val filter = filters[page]
-                        AppListPage(
-                            state = state,
-                            filter = filter,
-                            refreshing = state.refreshing == filter && !state.loading,
-                            onRefresh = { viewModel.refresh(filter) },
-                            onToggle = viewModel::toggleFreeze,
-                            onOpen = { sheetItem = it }
+                    // 列表区回到页面底色：与上方标题、标签页所在表面色形成分层
+                    Column(
+                        Modifier
+                            .fillMaxWidth()
+                            .weight(1f)
+                            .background(MaterialTheme.colorScheme.background)
+                    ) {
+                        CountRow(
+                            count = state.appsFor(filters[pagerState.currentPage]).size,
+                            frozen = state.frozenCount,
+                            guarding = state.tasks.size
                         )
+
+                        HorizontalPager(
+                            state = pagerState,
+                            modifier = Modifier.weight(1f),
+                            verticalAlignment = Alignment.Top
+                        ) { page ->
+                            val filter = filters[page]
+                            AppListPage(
+                                state = state,
+                                filter = filter,
+                                refreshing = state.refreshing == filter && !state.loading,
+                                onRefresh = { viewModel.refresh(filter) },
+                                onToggle = viewModel::toggleFreeze,
+                                onOpen = { sheetItem = it }
+                            )
+                        }
                     }
                 }
             }
