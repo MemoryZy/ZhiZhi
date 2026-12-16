@@ -47,6 +47,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.requiredWidth
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -709,16 +710,23 @@ private fun Header(
                 color = MaterialTheme.colorScheme.onSurface
             )
             Spacer(Modifier.width(14.dp))
-            // 胶囊居中铺在字标与搜索按钮之间，两段文字各自居中
-            TabCapsule(
-                labels = labels,
-                counts = counts,
-                pagerState = pagerState,
-                onSelect = onSelect,
-                modifier = Modifier
+            // 胶囊定宽并居中，宁可短一些也不铺满整段
+            Box(
+                Modifier
                     .weight(1f)
-                    .padding(end = 12.dp)
-            )
+                    .padding(end = 12.dp),
+                contentAlignment = Alignment.Center
+            ) {
+                TabCapsule(
+                    labels = labels,
+                    counts = counts,
+                    pagerState = pagerState,
+                    onSelect = onSelect,
+                    modifier = Modifier
+                        .widthIn(max = 208.dp)
+                        .fillMaxWidth()
+                )
+            }
             Box(
                 Modifier
                     .size(40.dp)
