@@ -312,11 +312,13 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         )
                     }
                 } else {
-                    // 标签页紧跟标题行，中间不再留多余的空白
+                    // 分段胶囊紧跟标题行，标签与应用数量合并展示
                     TabBar(
                         labels = filters.map { it.label },
+                        counts = filters.map { state.appsFor(it).size },
                         pagerState = pagerState,
-                        onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } }
+                        onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
+                        hint = if (state.tasks.isNotEmpty()) "守护中 ${state.tasks.size}" else null
                     )
 
                     // 列表区回到页面底色：与上方标题、标签页所在表面色形成分层
@@ -326,12 +328,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                             .weight(1f)
                             .background(MaterialTheme.colorScheme.background)
                     ) {
-                        CountRow(
-                            count = state.appsFor(filters[pagerState.currentPage]).size,
-                            frozen = state.frozenCount,
-                            guarding = state.tasks.size
-                        )
-
                         HorizontalPager(
                             state = pagerState,
                             modifier = Modifier.weight(1f),
@@ -973,62 +969,97 @@ private fun PrimaryPill(text: String, onClick: () -> Unit) {
 }
 
 /**
- * 顶部标签栏：应用 / 已冻结，用的是标准标签页样式——文字为主，选中项变色加粗，
- * 下面一条短下划线指示器随手势平移。左右拖动页面时指示器连续滑动，不会闪。
- * 底边一条极淡的分隔线，把标签区和列表分开。
+ * 顶部分段胶囊：一个浅色胶囊槽，内置跟着手势平移到选中段的滑块。
+ * 标签与数量放在同一段里，省掉单独一行统计；右侧只在有任务时提示守护数。
  */
 @Composable
 private fun TabBar(
     labels: List<String>,
+    counts: List<Int>,
     pagerState: PagerState,
-    onSelect: (Int) -> Unit
+    onSelect: (Int) -> Unit,
+    hint: String?
 ) {
     val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
         .coerceIn(0f, (labels.size - 1).toFloat())
-    val indicatorColor = MaterialTheme.colorScheme.primary
+    // 槽取页面底色，滑块取卡片色，一深一浅夹在顶栏铺底与列表之间
+    val trackColor = MaterialTheme.colorScheme.background
+    val thumbColor = MaterialTheme.colorScheme.surface
+    val thumbLine = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
     val baseLine = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+    val segmentWidth = 92.dp
 
     Column(Modifier.fillMaxWidth()) {
-        BoxWithConstraints(
+        Row(
             Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 20.dp)
-                .height(42.dp)
+                .padding(start = 20.dp, end = 20.dp, top = 12.dp, bottom = 12.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            val tabWidth = maxWidth / labels.size
-            Row(Modifier.fillMaxSize()) {
-                labels.forEachIndexed { index, label ->
-                    val weight = (1f - abs(position - index)).coerceIn(0f, 1f)
-                    Box(
-                        Modifier
-                            .weight(1f)
-                            .fillMaxHeight()
-                            .clickable { onSelect(index) },
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Text(
-                            label,
-                            fontSize = 14.5.sp,
-                            fontWeight = if (weight > 0.5f) FontWeight.SemiBold else FontWeight.Normal,
-                            color = lerp(
-                                MaterialTheme.colorScheme.onSurfaceVariant,
-                                MaterialTheme.colorScheme.primary,
-                                weight
+            Box(
+                Modifier
+                    .width(segmentWidth * labels.size + 6.dp)
+                    .height(36.dp)
+                    .clip(CircleShape)
+                    .background(trackColor)
+                    .padding(3.dp)
+            ) {
+                // 滑块：位置直接跟随 pager 的偏移量，拖动时连续平移
+                Box(
+                    Modifier
+                        .offset(x = segmentWidth * position)
+                        .width(segmentWidth)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(thumbColor)
+                        .border(0.8.dp, thumbLine, CircleShape)
+                )
+                Row(Modifier.fillMaxSize()) {
+                    labels.forEachIndexed { index, label ->
+                        val weight = (1f - abs(position - index)).coerceIn(0f, 1f)
+                        Row(
+                            Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clickable { onSelect(index) },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.Center
+                        ) {
+                            Text(
+                                label,
+                                fontSize = 13.sp,
+                                fontWeight = if (weight > 0.5f) FontWeight.SemiBold else FontWeight.Normal,
+                                color = lerp(
+                                    MaterialTheme.colorScheme.onSurfaceVariant,
+                                    MaterialTheme.colorScheme.onSurface,
+                                    weight
+                                )
                             )
-                        )
+                            Spacer(Modifier.width(5.dp))
+                            Text(
+                                counts.getOrElse(index) { 0 }.toString(),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (weight > 0.5f) FontWeight.Medium else FontWeight.Normal,
+                                color = lerp(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
+                                    weight
+                                )
+                            )
+                        }
                     }
                 }
             }
-            // 指示器：宽 24dp 的小圆角条，跟着 pager 的偏移量在标签间滑动
-            Box(
-                Modifier
-                    .align(Alignment.BottomCenter)
-                    .offset(x = tabWidth * (position + 0.5f) - maxWidth / 2)
-                    .width(24.dp)
-                    .height(3.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .background(indicatorColor)
-            )
+
+            Spacer(Modifier.weight(1f))
+
+            if (hint != null) {
+                Text(
+                    hint,
+                    fontSize = 11.5.sp,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                )
+            }
         }
         HorizontalDivider(thickness = 0.8.dp, color = baseLine)
     }
@@ -1075,29 +1106,6 @@ private fun RefreshFab(busy: Boolean, onClick: () -> Unit) {
                     .alpha(if (busy) 0.9f else 1f)
             )
         }
-    }
-}
-
-@Composable
-private fun CountRow(
-    count: Int,
-    frozen: Int,
-    guarding: Int
-) {
-    Row(
-        Modifier
-            .fillMaxWidth()
-            .padding(start = 24.dp, end = 24.dp, top = 12.dp, bottom = 6.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        Text(
-            text = buildString {
-                append("$count 个应用 · 已冻结 $frozen")
-                if (guarding > 0) append(" · 守护中 $guarding")
-            },
-            fontSize = 12.sp,
-            color = MaterialTheme.colorScheme.onSurfaceVariant
-        )
     }
 }
 

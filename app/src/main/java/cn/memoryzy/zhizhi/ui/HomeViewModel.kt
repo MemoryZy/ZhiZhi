@@ -36,7 +36,7 @@ import kotlinx.coroutines.withContext
 class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     enum class Filter(val label: String) {
-        ALL("应用"),
+        ALL("全部"),
         FROZEN("已冻结")
     }
 
