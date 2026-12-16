@@ -246,8 +246,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
         }
     ) {
         Scaffold(
-            // 标题行与标签页压一层比卡片更亮的底色，列表区沉在页面底色上，形成三段层次
-            containerColor = MaterialTheme.colorScheme.surfaceVariant,
+            // 顶栏不再单独铺色，与列表统一用页面底色，只靠分割线收边
+            containerColor = MaterialTheme.colorScheme.background,
             snackbarHost = { SnackbarHost(snackbarHostState) }
         ) { padding ->
         Box(
@@ -947,17 +947,16 @@ private fun TabCapsule(
 ) {
     val position = (pagerState.currentPage + pagerState.currentPageOffsetFraction)
         .coerceIn(0f, (labels.size - 1).toFloat())
-    // 槽取页面底色，滑块取卡片色，一深一浅夹在顶栏铺底与列表之间
-    val trackColor = MaterialTheme.colorScheme.background
+    // 槽用一层淡墨压在页面底色上，滑块取卡片色并贴满整格，两者之间不留缝
+    val trackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f)
     val thumbColor = MaterialTheme.colorScheme.surface
     val thumbLine = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
 
     BoxWithConstraints(
         modifier
-            .height(34.dp)
+            .height(36.dp)
             .clip(CircleShape)
             .background(trackColor)
-            .padding(3.dp)
     ) {
         val segmentWidth = maxWidth / labels.size
         // 滑块：位置直接跟随 pager 的偏移量，拖动时连续平移
