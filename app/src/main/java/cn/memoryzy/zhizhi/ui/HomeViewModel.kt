@@ -404,6 +404,19 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
+    /**
+     * 从白名单页面直接移出一条。白名单按包名存，页面只有包名和显示名。
+     */
+    fun removeWhitelist(packageName: String, label: String) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { whitelistStore.remove(packageName) }
+            val whitelist = withContext(Dispatchers.IO) { whitelistStore.packages() }
+            _state.update { it.copy(whitelist = whitelist) }
+            refresh()
+            _state.update { it.copy(message = "已将 $label 移出白名单") }
+        }
+    }
+
     fun tempOpen(item: AppItem) {
         viewModelScope.launch {
             _state.update { it.copy(busyKey = item.key) }

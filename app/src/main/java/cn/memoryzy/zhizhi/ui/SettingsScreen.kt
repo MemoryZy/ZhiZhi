@@ -106,8 +106,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun DrawerPanel(
     poem: Poem,
-    showWhitelist: Boolean,
-    onToggleShowWhitelist: (Boolean) -> Unit,
+    whitelistCount: Int,
+    onOpenWhitelist: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onDataChanged: () -> Unit = {}
 ) {
@@ -355,18 +355,12 @@ fun DrawerPanel(
         )
         DrawerRow(
             iconPainter = painterResource(R.drawable.ic_shield),
-            title = "显示白名单应用",
+            title = "白名单",
             trailing = {
-                Box(Modifier.height(24.dp).width(40.dp), contentAlignment = Alignment.Center) {
-                    Switch(
-                        checked = showWhitelist,
-                        onCheckedChange = onToggleShowWhitelist,
-                        colors = zhizhiSwitchColors(),
-                        modifier = Modifier.scale(0.72f)
-                    )
-                }
+                TrailingValue(if (whitelistCount == 0) "暂无" else "$whitelistCount 个")
+                TrailingArrow()
             },
-            onClick = { onToggleShowWhitelist(!showWhitelist) }
+            onClick = onOpenWhitelist
         )
 
         // 熄屏回冻单独成一块：它由行上的开关控制，跟下面的工具入口分开
@@ -1248,7 +1242,7 @@ private fun BackupActionRow(
 
 /** 统一开关配色：关掉时是中性浅轨道而不是描边，描边容易看成「禁用」 */
 @Composable
-private fun zhizhiSwitchColors(): SwitchColors = SwitchDefaults.colors(
+internal fun zhizhiSwitchColors(): SwitchColors = SwitchDefaults.colors(
     checkedThumbColor = MaterialTheme.colorScheme.onPrimary,
     checkedTrackColor = MaterialTheme.colorScheme.primary,
     uncheckedThumbColor = MaterialTheme.colorScheme.onSurfaceVariant,

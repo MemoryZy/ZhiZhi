@@ -163,6 +163,10 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     var shizukuInfoOpen by remember { mutableStateOf(false) }
     var autoRequested by rememberSaveable { mutableStateOf(false) }
     var diagOpen by rememberSaveable { mutableStateOf(false) }
+    // 白名单独立成页：侧边栏点进来，返回回到主页
+    var whitelistOpen by rememberSaveable { mutableStateOf(false) }
+    // 覆盖页统一口径：诊断与白名单任一页面打开时，主页交互全部让位
+    val pageOpen = diagOpen || whitelistOpen
     // 搜索是标题行的临时状态：点右侧放大镜铺开，返回或失焦后收起
     var searchOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -203,12 +207,13 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     }
 
     BackHandler(enabled = diagOpen) { diagOpen = false }
+    BackHandler(enabled = whitelistOpen) { whitelistOpen = false }
     // 搜索框铺开时，返回键先收起搜索，不直接退出应用
-    BackHandler(enabled = searchOpen && !diagOpen && !drawerState.isOpen) {
+    BackHandler(enabled = searchOpen && !pageOpen && !drawerState.isOpen) {
         searchOpen = false
         viewModel.setQuery("")
     }
-    BackHandler(enabled = drawerState.isOpen && !diagOpen) {
+    BackHandler(enabled = drawerState.isOpen && !pageOpen) {
         scope.launch { drawerState.close() }
     }
 
@@ -217,7 +222,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
         drawerState = drawerState,
         // 关着的时候不接管拖拽：抽屉自带的拖拽会把内容区一起平移，
         // 右滑时列表跟着抖一下。开合交给下面的 rightSwipeToOpen 和菜单按钮
-        gesturesEnabled = drawerState.isOpen && !diagOpen,
+        gesturesEnabled = drawerState.isOpen && !pageOpen,
         scrimColor = Color.Black.copy(alpha = 0.28f),
         drawerContent = {
             ModalDrawerSheet(
@@ -230,8 +235,11 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
             ) {
                 DrawerPanel(
                     poem = poem,
-                    showWhitelist = state.showWhitelist,
-                    onToggleShowWhitelist = viewModel::setShowWhitelist,
+                    whitelistCount = state.whitelist.size,
+                    onOpenWhitelist = {
+                        scope.launch { drawerState.close() }
+                        whitelistOpen = true
+                    },
                     onOpenDiagnostics = {
                         scope.launch { drawerState.close() }
                         diagOpen = true
@@ -261,7 +269,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                 // 右滑开侧边栏：只在第一页（应用）生效。在「已冻结」页右滑先回到「应用」页，
 // 到第一页再右滑才拉出侧边栏，手势层次和应用里的顺序一致。
                 .rightSwipeToOpen(
-                    enabled = !diagOpen && drawerState.isClosed && pagerState.currentPage == 0
+                    enabled = !pageOpen && drawerState.isClosed && pagerState.currentPage == 0
                 ) {
                     scope.launch { drawerState.open() }
                 }
@@ -356,7 +364,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
             // 键盘抬起时把刷新按钮让开，免得压在列表最后一行上
             val imeVisible = WindowInsets.isImeVisible
             AnimatedVisibility(
-                visible = !diagOpen && granted && !imeVisible,
+                visible = !pageOpen && granted && !imeVisible,
                 enter = fadeIn(animationSpec = tween(160)),
                 exit = fadeOut(animationSpec = tween(140)),
                 modifier = Modifier.align(Alignment.BottomEnd)
@@ -386,6 +394,36 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         .pointerInput(Unit) { detectTapGestures { } }
                 ) {
                     DiagnosticsScreen(onBack = { diagOpen = false })
+                }
+            }
+
+            // 白名单同样独立成页：与诊断页同一套推入动效
+            AnimatedVisibility(
+                visible = whitelistOpen,
+                enter = slideInHorizontally(
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                    initialOffsetX = { it }
+                ) + fadeIn(animationSpec = tween(180)),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    targetOffsetX = { it }
+                ) + fadeOut(animationSpec = tween(160))
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) { detectTapGestures { } }
+                ) {
+                    WhitelistScreen(
+                        whitelist = state.whitelist,
+                        showWhitelist = state.showWhitelist,
+                        onToggleShowWhitelist = viewModel::setShowWhitelist,
+                        onRemove = { packageName, label ->
+                            viewModel.removeWhitelist(packageName, label)
+                        },
+                        onBack = { whitelistOpen = false }
+                    )
                 }
             }
         }
