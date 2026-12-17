@@ -1,9 +1,10 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v9
+# 知止 后台回冻守护 v10
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
-# v9：脚本自己轮询屏幕状态并计时，App 进程被系统回收、闹钟被系统拦下也能按设定时间回冻
+# v9：脚本自己轮询屏幕状态并计时
+# v10：去掉 uid 缺失就不动手的限制，卡片消失即回冻；补心跳与判定日志，熄屏标记只在熄屏时生效
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -24,47 +25,67 @@ dumpsys_to() {
   fi
 }
 
-# $1=包名 $2=完整uid $3=用户ID
-alive() {
-  _app=$(($2%100000))
-  _sym="u${3}_a${_app}"
+# 最近任务里有没有这个应用的卡片：1 有 / 0 没有 / ? 取不到
+card_state() {
+  _out=$(dumpsys_to "activity recents")
+  if [ -z "$_out" ]; then
+    echo "?"
+    return
+  fi
+  if printf '%s' "$_out" | grep 'Task{' | grep -q "$1/"; then
+    echo "1"
+  else
+    echo "0"
+  fi
+}
+
+# 进程还在不在。uid 缺失也能判：包名 / u<user>_a<appid> / pidof 三路兜底
+running() {
+  _pkg=$1
+  _uid=$2
+  _user=$3
+
+  case "$_uid" in
+    ''|*[!0-9]*) _uid=0 ;;
+  esac
+  case "$_user" in
+    ''|*[!0-9]*) _user=0 ;;
+  esac
 
   # 1) 数字 uid 比对（最可靠，不受进程命名规则影响）
-  if [ "$2" -gt 10000 ]; then
-    if ps -A -o UID 2>/dev/null | awk -v id="$2" '$1==id{f=1;exit} END{exit !f}'; then
+  if [ "$_uid" -gt 10000 ]; then
+    if ps -A -o UID 2>/dev/null | awk -v id="$_uid" '$1==id{f=1;exit} END{exit !f}'; then
+      return 0
+    fi
+    # 2) 任意一列出现 u<user>_a<appId>
+    _app=$(($_uid % 100000))
+    _sym="u${_user}_a${_app}"
+    if ps -A 2>/dev/null | awk -v s="$_sym" '
+          { for (i=1;i<=NF;i++) if (index($i,s)==1) {f=1; exit} }
+          END { exit !f }'; then
       return 0
     fi
   fi
 
-  # 2) 任意一列出现 u<user>_a<appId>（兼容 ps 不支持 -o 的机型）
-  if ps -A 2>/dev/null | awk -v s="$_sym" '
-        { for (i=1;i<=NF;i++) if (index($i,s)==1) {f=1; exit} }
-        END { exit !f }'; then
-    return 0
-  fi
-
   # 3) 主用户兜底：pidof 直接按进程名找
-  if [ "$3" -eq 0 ] && pidof "$1" >/dev/null 2>&1; then
+  if [ "$_user" -eq 0 ] && pidof "$_pkg" >/dev/null 2>&1; then
     return 0
   fi
 
   return 1
 }
 
-# 任务栈里是否还有这个应用（用户没划掉卡片就为真）
-# 拿不到 dumpsys 内容时返回真：宁可多等，也不误冻正在用的应用
-has_task() {
-  _out=$(dumpsys_to "activity recents")
-  if [ -z "$_out" ]; then
-    return 0
-  fi
-  # 只认任务行：整份 dump 里还会出现别处的包名，混在一起会误判成「卡片还在」
-  printf '%s' "$_out" | grep 'Task{' | grep -q "$1/"
-}
-
-# 应用正处于前台时不要冻结，避免刚打开就被冻掉
+# 应用正处于前台（顶层 Activity）时不要冻结，避免刚打开就被冻掉
 ontop() {
   dumpsys_to "activity activities" | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -q "$1"
+}
+
+# 节流日志：同一类信息最多每 8 秒写一行，避免刷满日志
+note() {
+  if [ $((NOW - _lastNote)) -ge 8 ]; then
+    echo "$(date +%H:%M:%S) $*" >> $L
+    _lastNote=$NOW
+  fi
 }
 
 # 冻结指定用户，并恢复被连带禁用的其它用户
@@ -74,7 +95,7 @@ freeze_user() {
   _user=$2
   _keep=$3
 
-  # 已经是禁用状态（另一路先冻了），直接当作成功，避免重复冻写出失败结果
+  # 已经是禁用状态（另一路先冻了），直接当作成功
   if pm list packages -d --user $_user "$_pkg" 2>/dev/null | grep -q "package:$_pkg"; then
     echo "$_pkg|$_user|OK" >> $R
     return 0
@@ -142,6 +163,10 @@ echo "$(date +%H:%M:%S) guard start pid=$$" >> $L
 TICK=0
 # 熄屏起始时刻（Unix 秒），空字符串表示屏幕是亮的
 SCR_AT=""
+# on / off / ?（取不到状态时保持上一次的判断）
+SCR_STATE="?"
+_lastNote=0
+_lastBeat=0
 
 while [ -f $D/enable ]; do
   if [ ! -s $T ]; then
@@ -158,33 +183,44 @@ while [ -f $D/enable ]; do
     _wake=$(dumpsys_to power | grep -m1 -o 'mWakefulness=[A-Za-z]*' | sed 's/.*=//')
     case "$_wake" in
       Awake|Dreaming)
-        if [ -n "$SCR_AT" ]; then
+        if [ "$SCR_STATE" != "on" ]; then
           echo "$(date +%H:%M:%S) screen on" >> $L
-          SCR_AT=""
         fi
+        SCR_STATE="on"
+        SCR_AT=""
+        # 屏幕亮着时熄屏标记一律作废，避免 App 被杀后残留标记把正在用的应用冻掉
+        rm -f $D/soff
         ;;
       Asleep|Dozing|Sleep)
         if [ -z "$SCR_AT" ]; then
           SCR_AT=$NOW
           echo "$(date +%H:%M:%S) screen off" >> $L
         fi
+        SCR_STATE="off"
         ;;
       *)
-        # 拿不到状态时保持原样，避免误判成熄屏
+        # 拿不到状态时保持原样，避免误判
         ;;
     esac
   fi
 
-  # 熄屏到点时刻：脚本自己按熄屏起点 + 设定秒数算；App 活着时另外写一个更早的到点时刻
   _secs=$(cat $S 2>/dev/null)
   case "$_secs" in
     ''|*[!0-9]*) _secs=0 ;;
   esac
+
+  # 心跳：诊断页能看到守护是否还活着、当前判断成什么状态
+  if [ $((NOW - _lastBeat)) -ge 30 ]; then
+    echo "$(date +%H:%M:%S) alive tasks=$(grep -c . $T 2>/dev/null) screen=$SCR_STATE secs=$_secs" >> $L
+    _lastBeat=$NOW
+  fi
+
+  # 熄屏到点时刻：脚本自己按熄屏起点 + 设定秒数算；App 活着时另外写一个更早的到点时刻
   DUE=0
-  if [ "$_secs" -gt 0 ] && [ -n "$SCR_AT" ]; then
+  if [ "$SCR_STATE" = "off" ] && [ "$_secs" -gt 0 ] && [ -n "$SCR_AT" ]; then
     DUE=$((SCR_AT + _secs))
   fi
-  if [ -f $D/soff ]; then
+  if [ "$SCR_STATE" = "off" ] && [ -f $D/soff ]; then
     _soff=$(cat $D/soff 2>/dev/null)
     case "$_soff" in
       ''|*[!0-9]*) _soff=0 ;;
@@ -214,13 +250,6 @@ while [ -f $D/enable ]; do
       continue
     fi
 
-    # uid 没解析出来就不动：宁可这轮不冻，也要保证冻的是对的用户
-    if [ -z "$UID" ] || [ "$UID" -le 0 ]; then
-      echo "$(date +%H:%M:%S) skip-no-uid $PKG user=$USER" >> $L
-      echo "$PKG|$USER|$UID|$PROT|$KEEP" >> $D/next
-      continue
-    fi
-
     # 保护期：刚启动的应用给几秒缓冲
     if [ -n "$PROT" ] && [ "$PROT" -gt "$NOW" ]; then
       echo "$PKG|$USER|$UID|$PROT|$KEEP" >> $D/next
@@ -229,34 +258,46 @@ while [ -f $D/enable ]; do
 
     # 前台一律不动
     if ontop "$PKG"; then
+      note "keep-ontop $PKG"
       echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
       continue
     fi
 
-    if alive "$PKG" "$UID" "$USER"; then
-      # 进程还在：看看任务卡还在不在。卡片被划掉 + 进程只是残留缓存，就该回冻
-      if has_task "$PKG"; then
-        echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
-        continue
-      fi
+    _card=$(card_state "$PKG")
+    if [ "$_card" = "1" ]; then
+      note "keep-card $PKG"
+      echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
+      continue
+    fi
+
+    if [ "$_card" = "0" ]; then
+      # 卡片没了再确认一次，避免 dumpsys 抖动导致误冻
       sleep 2
-      if has_task "$PKG" || ontop "$PKG"; then
+      _card2=$(card_state "$PKG")
+      if [ "$_card2" = "1" ] || ontop "$PKG"; then
+        note "keep-recheck $PKG"
         echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
         continue
       fi
-      echo "$(date +%H:%M:%S) freeze $PKG user=$USER uid=$UID keep=$KEEP (card swiped, cached proc)" >> $L
+      echo "$(date +%H:%M:%S) freeze $PKG user=$USER (card swiped)" >> $L
       freeze_user "$PKG" "$USER" "$KEEP"
       continue
     fi
 
-    # 二次确认，避免 ps 偶发失败导致误冻
-    sleep 1
-    if alive "$PKG" "$UID" "$USER"; then
+    # 取不到最近任务：只按进程是否还活着判断，活着就不动
+    if running "$PKG" "$UID" "$USER"; then
+      note "keep-unknown-card $PKG"
       echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
       continue
     fi
 
-    echo "$(date +%H:%M:%S) freeze $PKG user=$USER uid=$UID keep=$KEEP" >> $L
+    sleep 1
+    if running "$PKG" "$UID" "$USER"; then
+      echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
+      continue
+    fi
+
+    echo "$(date +%H:%M:%S) freeze $PKG user=$USER (process gone)" >> $L
     freeze_user "$PKG" "$USER" "$KEEP"
   done < "$T"
 

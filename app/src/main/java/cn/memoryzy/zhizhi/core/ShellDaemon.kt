@@ -38,7 +38,7 @@ object ShellDaemon {
         // 旧守护进程可能还在执行旧脚本（例如分身把 userId 当 uid 用），先停掉再换新的
         ShizukuShell.exec(
             "if [ -f $DIR/pid ]; then kill \$(cat $DIR/pid) 2>/dev/null; fi; " +
-                "rm -f $DIR/pid; rm -rf $DIR/lock; rm -f $ENABLE; true"
+                "rm -f $DIR/pid; rm -rf $DIR/lock; true"
         )
         if (!writeFile(SCRIPT, script)) return false
         // 是否拉起守护由 sync 决定（它会 touch enable），这里只负责把脚本换成最新
