@@ -58,7 +58,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         /** 白名单里的包名（主应用与分身共用），这些应用不会被冻结 */
         val whitelist: Set<String> = emptySet(),
         /** 列表里是否显示白名单应用 */
-        val showWhitelist: Boolean = true
+        val showWhitelist: Boolean = true,
+        /** 列表里是否显示系统应用 */
+        val showSystem: Boolean = false
     ) {
         /** 正在临时解冻（有守护任务盯着）的应用 */
         val thawedKeys: Set<String> get() = tasks.map { it.key }.toSet()
@@ -80,7 +82,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     item.packageName.contains(keyword, ignoreCase = true)
                 // 关闭「显示白名单应用」时，白名单里的应用整体退出列表
                 val matchWhitelist = showWhitelist || item.packageName !in whitelist
-                matchFilter && matchQuery && matchWhitelist
+                // 关闭「显示系统应用」时系统应用整体退出；已冻结的仍留着，否则没地方解冻
+                val matchSystem = showSystem || !item.isSystem || item.key in frozenKeys
+                matchFilter && matchQuery && matchWhitelist && matchSystem
             }
         }
 
@@ -216,7 +220,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     if (!ShizukuState.ready()) ShizukuState.refresh()
                     val snapshot = Snapshot(
                         users = AppScanner.users(),
-                        apps = AppScanner.scan(getApplication()),
+                        // 系统应用一并扫进来，是否展示交给 appsFor 按开关过滤，切换开关时无需重扫
+                        apps = AppScanner.scan(getApplication(), includeSystem = true),
                         frozenKeys = loadFrozenKeys(),
                         whitelist = WhitelistStore(getApplication()).packages()
                     )
@@ -240,6 +245,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         frozenKeys = snapshot.frozenKeys,
                         whitelist = snapshot.whitelist,
                         showWhitelist = FreezePrefs.showWhitelist(getApplication()),
+                        showSystem = FreezePrefs.showSystem(getApplication()),
                         userCount = snapshot.users.size.coerceAtLeast(1),
                         message = refrozen ?: it.message
                     )
@@ -358,6 +364,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun setShowWhitelist(show: Boolean) {
         FreezePrefs.setShowWhitelist(getApplication(), show)
         _state.update { it.copy(showWhitelist = show) }
+    }
+
+    /**
+     * 是否在列表里显示系统应用。系统应用已在扫描结果里，切换后无需重扫。
+     */
+    fun setShowSystem(show: Boolean) {
+        FreezePrefs.setShowSystem(getApplication(), show)
+        _state.update { it.copy(showSystem = show) }
     }
 
     /**

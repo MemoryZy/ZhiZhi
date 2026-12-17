@@ -81,7 +81,7 @@ object AppScanner {
         return value
     }
 
-    fun scan(context: Context): List<AppItem> {
+    fun scan(context: Context, includeSystem: Boolean = false): List<AppItem> {
         val pm = context.packageManager
         val self = context.packageName
         val items = ArrayList<AppItem>()
@@ -114,10 +114,11 @@ object AppScanner {
             val isSystem = info?.let { isSystemApp(it) } ?: systemPackages.contains(pkg)
             val enabled = if (shellReady) zeroEnabled.contains(pkg) else (info?.enabled ?: true)
             val hasLauncher = launcherPackages.isEmpty() || pkg in launcherPackages
-            // 只关心用户自己安装的应用，系统应用（设置、电话、GMS 之类）一律不展示。
+            // 默认只关心用户自己安装的应用，系统应用（设置、电话、GMS 之类）不展示；
+            // 侧边栏开启「显示系统应用」时按原样纳入。
             // 唯一的例外是「已经处于禁用状态」的系统应用：那可能是被本应用冻住的，
             // 必须留在列表里，否则就没有入口把它解冻回来。
-            if (isSystem && enabled) return@forEach
+            if (!includeSystem && isSystem && enabled) return@forEach
             items.add(
                 AppItem(
                     packageName = pkg,
@@ -142,8 +143,8 @@ object AppScanner {
                 val isSystem = info?.let { isSystemApp(it) } ?: systemPackages.contains(pkg)
                 val hasLauncher = launcherPackages.isEmpty() || pkg in launcherPackages
                 val enabled = enabledPackages.contains(pkg)
-                // 分身同理：系统应用分身出来的副本（例如 Google Play 服务分身）也不展示
-                if (isSystem && enabled) return@forEach
+                // 分身同理：系统应用分身出来的副本（例如 Google Play 服务分身）默认也不展示
+                if (!includeSystem && isSystem && enabled) return@forEach
                 items.add(
                     AppItem(
                         packageName = pkg,

@@ -236,6 +236,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
             ) {
                 DrawerPanel(
                     poem = poem,
+                    showSystem = state.showSystem,
+                    onToggleShowSystem = viewModel::setShowSystem,
                     onOpenWhitelist = {
                         scope.launch { drawerState.close() }
                         whitelistOpen = true
@@ -673,7 +675,7 @@ private fun Header(
             .padding(start = 10.dp, end = 14.dp)
     ) {
         val roomForCapsule = (maxWidth / 2 - 88.dp) * 2
-        val capsuleWidth = roomForCapsule.coerceIn(152.dp, 208.dp)
+        val capsuleWidth = roomForCapsule.coerceIn(132.dp, 176.dp)
 
         Row(
             Modifier.align(Alignment.CenterStart),

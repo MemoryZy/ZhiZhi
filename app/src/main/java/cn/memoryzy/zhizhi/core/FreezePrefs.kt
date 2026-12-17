@@ -19,6 +19,7 @@ object FreezePrefs {
     private const val KEY_SECONDS_VALUE = "screen_off_seconds_value"
     private const val KEY_UNIT_MINUTES = "screen_off_unit_minutes"
     private const val KEY_SHOW_WHITELIST = "show_whitelist_apps"
+    private const val KEY_SHOW_SYSTEM = "show_system_apps"
 
     const val MIN_SECONDS = 5
 
@@ -98,6 +99,14 @@ object FreezePrefs {
 
     fun setShowWhitelist(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean(KEY_SHOW_WHITELIST, show).apply()
+    }
+
+    /** 列表里是否显示系统应用；默认隐藏，只留有启动入口的普通应用 */
+    fun showSystem(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_SHOW_SYSTEM, false)
+
+    fun setShowSystem(context: Context, show: Boolean) {
+        prefs(context).edit().putBoolean(KEY_SHOW_SYSTEM, show).apply()
     }
 
     private fun prefs(context: Context) = context.applicationContext

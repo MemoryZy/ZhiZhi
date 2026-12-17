@@ -106,6 +106,8 @@ import kotlinx.coroutines.withContext
 @Composable
 fun DrawerPanel(
     poem: Poem,
+    showSystem: Boolean,
+    onToggleShowSystem: (Boolean) -> Unit,
     onOpenWhitelist: () -> Unit,
     onOpenDiagnostics: () -> Unit,
     onDataChanged: () -> Unit = {}
@@ -357,6 +359,22 @@ fun DrawerPanel(
             title = "白名单",
             trailing = { TrailingArrow() },
             onClick = onOpenWhitelist
+        )
+        // 行尾只留开关，点行内任意处都能切换
+        DrawerRow(
+            iconPainter = painterResource(R.drawable.ic_apps),
+            title = "显示系统应用",
+            trailing = {
+                Box(Modifier.height(24.dp).width(40.dp), contentAlignment = Alignment.Center) {
+                    Switch(
+                        checked = showSystem,
+                        onCheckedChange = onToggleShowSystem,
+                        colors = zhizhiSwitchColors(),
+                        modifier = Modifier.scale(0.72f)
+                    )
+                }
+            },
+            onClick = { onToggleShowSystem(!showSystem) }
         )
 
         // 熄屏回冻单独成一块：它由行上的开关控制，跟下面的工具入口分开
