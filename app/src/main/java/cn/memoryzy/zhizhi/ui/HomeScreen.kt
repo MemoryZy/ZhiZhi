@@ -1059,16 +1059,29 @@ private fun TabCapsule(
                                 )
                             )
                             Spacer(Modifier.width(5.dp))
-                            Text(
-                                counts.getOrElse(index) { 0 }.toString(),
-                                fontSize = 11.5.sp,
-                                fontWeight = if (weight > 0.5f) FontWeight.Medium else FontWeight.Normal,
-                                color = lerp(
-                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
-                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
-                                    weight
-                                )
+                            // 数量收成一枚小徽标：底色比文案更浅，字号也小一号
+                            val badgeBg = lerp(
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.06f),
+                                MaterialTheme.colorScheme.onSurface.copy(alpha = 0.11f),
+                                weight
                             )
+                            Box(
+                                Modifier
+                                    .clip(CircleShape)
+                                    .background(badgeBg)
+                                    .padding(horizontal = 5.dp, vertical = 1.dp)
+                            ) {
+                                Text(
+                                    counts.getOrElse(index) { 0 }.toString(),
+                                    fontSize = 10.5.sp,
+                                    fontWeight = if (weight > 0.5f) FontWeight.Medium else FontWeight.Normal,
+                                    color = lerp(
+                                        MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                                        MaterialTheme.colorScheme.onSurface,
+                                        weight
+                                    )
+                                )
+                            }
                         }
                     }
                 }
