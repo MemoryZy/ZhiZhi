@@ -19,11 +19,13 @@ object ShellDaemon {
     private const val RESULTS = "$DIR/results"
     private const val ENABLE = "$DIR/enable"
     private const val SCREEN_OFF_DUE = "$DIR/soff"
+    private const val SCREEN_OFF_SECONDS = "$DIR/soffsec"
 
     @Volatile private var installed = false
     @Volatile private var lastPayload = ""
     @Volatile private var lastCheckAt = 0L
     @Volatile private var lastAlive = false
+    @Volatile private var lastScreenSeconds = -1
 
     /** 写入守护脚本（幂等）。脚本换了会重装，并把还在跑旧脚本的守护进程停掉 */
     fun install(context: Context): Boolean {
@@ -84,6 +86,17 @@ object ShellDaemon {
         }
 
         ShizukuShell.exec("touch $ENABLE")
+
+        // 熄屏回冻的秒数同步给脚本：脚本自己判断屏幕状态并计时，不依赖 App 进程是否活着
+        val screenSeconds = if (FreezePrefs.screenOffEnabled(context)) {
+            FreezePrefs.screenOffSeconds(context)
+        } else {
+            0
+        }
+        if (screenSeconds != lastScreenSeconds) {
+            writeFile(SCREEN_OFF_SECONDS, "$screenSeconds\n")
+            lastScreenSeconds = screenSeconds
+        }
 
         val now = System.currentTimeMillis()
         if (lastAlive && now - lastCheckAt < 4_000L) return true
