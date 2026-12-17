@@ -1,7 +1,7 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v6
+# 知止 后台回冻守护 v7
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
-# v6：进程活着但任务卡已被划掉（缓存进程残留）也要回冻，并顺手 force-stop
+# v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -11,6 +11,15 @@ L=$D/guard.log
 
 # 每行任务格式：包名|用户ID|完整uid|保护到的时间戳(秒)|保留启用的用户列表
 # 用户ID 由知止直接给出，不再从 uid 反推，避免算错用户去冻别的东西。
+
+# dumpsys 在个别机型上会卡住几十秒，必须给超时，否则整轮判断全停摆
+dumpsys_to() {
+  if command -v timeout >/dev/null 2>&1; then
+    timeout 3 dumpsys "$1" 2>/dev/null
+  else
+    dumpsys "$1" 2>/dev/null
+  fi
+}
 
 # $1=包名 $2=完整uid $3=用户ID
 alive() {
@@ -42,16 +51,17 @@ alive() {
 # 任务栈里是否还有这个应用（用户没划掉卡片就为真）
 # 拿不到 dumpsys 内容时返回真：宁可多等，也不误冻正在用的应用
 has_task() {
-  _out=$(dumpsys activity recents 2>/dev/null)
+  _out=$(dumpsys_to "activity recents")
   if [ -z "$_out" ]; then
     return 0
   fi
-  printf '%s' "$_out" | grep -q "$1/"
+  # 只认任务行：整份 dump 里还会出现别处的包名，混在一起会误判成「卡片还在」
+  printf '%s' "$_out" | grep 'Task{' | grep -q "$1/"
 }
 
 # 应用正处于前台时不要冻结，避免刚打开就被冻掉
 ontop() {
-  dumpsys activity activities 2>/dev/null | grep -m1 topResumedActivity | grep -q "$1"
+  dumpsys_to "activity activities" | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -q "$1"
 }
 
 # 冻结指定用户，并恢复被连带禁用的其它用户
@@ -60,6 +70,11 @@ freeze_user() {
   _pkg=$1
   _user=$2
   _keep=$3
+
+  # 禁用偶尔会失败（包状态正在切换、pm 与 ActivityManager 抢锁），给一次重试
+  if ! pm disable-user --user $_user "$_pkg" >/dev/null 2>&1; then
+    sleep 1
+  fi
 
   if pm disable-user --user $_user "$_pkg" >/dev/null 2>&1; then
     # 禁用不会杀掉还在跑的缓存进程，手动收尾

@@ -26,8 +26,10 @@ import cn.memoryzy.zhizhi.core.FrozenStore
 import cn.memoryzy.zhizhi.core.MonitorStore
 import cn.memoryzy.zhizhi.core.MonitorTask
 import cn.memoryzy.zhizhi.core.ProcessWatcher
+import cn.memoryzy.zhizhi.core.RecentsProbe
 import cn.memoryzy.zhizhi.core.ShellDaemon
 import cn.memoryzy.zhizhi.core.ShizukuState
+import cn.memoryzy.zhizhi.core.WhitelistStore
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -52,7 +54,12 @@ class ReFreezeService : Service() {
     private var loopJob: Job? = null
     /** 上一轮判定「进程已结束」的任务，用来防 ps 抖动误冻 */
     private var pendingGone: Set<String> = emptySet()
+    /** 上一轮判定「卡片已划掉但进程还挂着」的任务，同样要两轮确认 */
+    private var pendingSwiped: Set<String> = emptySet()
+    /** 连续冻结失败的次数，超过上限才放弃任务，避免一次偶发失败就再也不冻 */
+    private val failures = HashMap<String, Int>()
     private var lastFallbackAt = 0L
+    private var lastWatchdogAt = 0L
     /** 最近一次熄屏的时刻（elapsedRealtime），0 表示屏幕是亮的 */
     private var screenOffAt = 0L
     /** 本次熄屏是否已经强制回冻过，避免每轮循环重复扫 */
@@ -166,16 +173,46 @@ class ReFreezeService : Service() {
                     val task = tasks.firstOrNull {
                         it.packageName == packageName && it.userId == userId
                     } ?: return@forEach
-                    store.remove(packageName, userId)
-                    if (ok) frozenStore.add(task)
-                    notifyResult(task, ok)
-                    changed = true
+                    val key = task.key
+                    if (ok) {
+                        store.remove(packageName, userId)
+                        frozenStore.add(task)
+                        failures.remove(key)
+                        notifyResult(task, ok)
+                        changed = true
+                    } else {
+                        // 冻结可能只是偶发失败（shell 忙、包状态正在切换）：
+                        // 留着重试，连续失败到上限才放弃，否则任务一删就再也没人冻它
+                        if (WhitelistStore(this@ReFreezeService).contains(packageName)) {
+                            store.remove(packageName, userId)
+                            failures.remove(key)
+                            changed = true
+                            return@forEach
+                        }
+                        val tries = (failures[key] ?: 0) + 1
+                        failures[key] = tries
+                        if (tries >= MAX_FREEZE_TRIES) {
+                            store.remove(packageName, userId)
+                            failures.remove(key)
+                            notifyResult(task, false)
+                        } else {
+                            store.upsert(task.copy(protectUntil = System.currentTimeMillis() + 3_000L))
+                        }
+                        changed = true
+                    }
                 }
 
                 // 守护进程万一没起来，服务自己兜一层：只处理「连续两轮都确认进程已结束」的任务
                 if (!changed && SystemClock.elapsedRealtime() - lastFallbackAt > 4_000L) {
                     lastFallbackAt = SystemClock.elapsedRealtime()
                     if (!ShellDaemon.isRunning() && freezeDeadTasks(tasks)) changed = true
+                }
+
+                // 卡片已划掉但进程还挂着（缓存进程）：守护脚本可能被 ROM 掐掉或卡住，
+                // 这里由服务自己复查最近任务，补上回冻
+                if (!changed && SystemClock.elapsedRealtime() - lastWatchdogAt > 4_000L) {
+                    lastWatchdogAt = SystemClock.elapsedRealtime()
+                    if (freezeSwipedTasks(tasks)) changed = true
                 }
 
                 // 熄屏回冻：到点后不管应用进程还在不在，直接把临时解冻的应用冻回去
@@ -230,6 +267,73 @@ class ReFreezeService : Service() {
             changed = true
         }
         return changed
+    }
+
+    /**
+     * 卡片已划掉、进程还留着的兜底回冻。
+     *
+     * 守护脚本负责这条判断，但它在部分机型上会被 Shizuku 断开、或者 dumpsys 卡住而失联；
+     * 服务这边用同样的口径复查一次：进程还在、最近任务里已经没有它、也不是当前前台，
+     * 就该冻。同样只认「连续两轮都成立」，避免 dumpsys 抖动把正在用的应用冻掉。
+     */
+    private fun freezeSwipedTasks(tasks: List<MonitorTask>): Boolean {
+        if (tasks.isEmpty()) return false
+        if (!ShizukuState.ready()) return false
+        val now = System.currentTimeMillis()
+        // 刚打开的头 10 秒交给守护脚本，超过还没处理说明它没跟上，这边接手
+        val candidates = tasks.filter { it.protectUntil + 10_000L < now }
+        if (candidates.isEmpty()) {
+            pendingSwiped = emptySet()
+            return false
+        }
+
+        val snapshot = ProcessWatcher.snapshot()
+        if (!snapshot.valid) return false
+        val recents = RecentsProbe.packages() ?: return false
+        val top = RecentsProbe.topPackage()
+
+        val swiped = candidates
+            .filter { task ->
+                snapshot.isRunning(task.packageName, task.userId) &&
+                    task.packageName !in recents &&
+                    task.packageName != top
+            }
+            .map { it.key }
+            .toSet()
+        val confirmed = swiped intersect pendingSwiped
+        pendingSwiped = swiped
+        if (confirmed.isEmpty()) return false
+
+        var changed = false
+        candidates.filter { it.key in confirmed }.forEach { task ->
+            if (freezeTask(task)) changed = true
+        }
+        return changed
+    }
+
+    /** 冻一条任务：成功即落记录并撤任务，失败留到下一轮重试，连续失败到上限才放弃 */
+    private fun freezeTask(task: MonitorTask): Boolean {
+        // 白名单的应用本来就不该冻：直接收摊，别让它反复失败刷提示
+        if (WhitelistStore(this).contains(task.packageName)) {
+            store.remove(task.packageName, task.userId)
+            failures.remove(task.key)
+            return true
+        }
+        if (Freezer.freezeIn(this, task.packageName, task.userId)) {
+            store.remove(task.packageName, task.userId)
+            frozenStore.add(task)
+            failures.remove(task.key)
+            notifyResult(task, true)
+            return true
+        }
+        val tries = (failures[task.key] ?: 0) + 1
+        failures[task.key] = tries
+        if (tries >= MAX_FREEZE_TRIES) {
+            store.remove(task.packageName, task.userId)
+            failures.remove(task.key)
+            notifyResult(task, false)
+        }
+        return true
     }
 
     /** 熄屏时长是否已经够、并且屏幕确实还黑着 */
@@ -321,6 +425,8 @@ class ReFreezeService : Service() {
         private const val NOTIFICATION_ID = 4310
         private const val CHANNEL_GUARD = "zn_guard"
         private const val CHANNEL_RESULT = "zn_result"
+        /** 同一条任务连续冻结失败这么多次才放弃 */
+        private const val MAX_FREEZE_TRIES = 5
 
         fun ensureChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return
