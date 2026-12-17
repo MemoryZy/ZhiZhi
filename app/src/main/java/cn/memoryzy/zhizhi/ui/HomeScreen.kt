@@ -285,6 +285,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     query = state.query,
                     searchOpen = searchOpen,
                     labels = filters.map { it.label },
+                    counts = filters.map { state.appsFor(it).size },
                     pagerState = pagerState,
                     onSelect = { page -> scope.launch { pagerState.animateScrollToPage(page) } },
                     onQuery = viewModel::setQuery,
@@ -646,6 +647,7 @@ private fun Header(
     query: String,
     searchOpen: Boolean,
     labels: List<String>,
+    counts: List<Int>,
     pagerState: PagerState,
     onSelect: (Int) -> Unit,
     onQuery: (String) -> Unit,
@@ -673,7 +675,7 @@ private fun Header(
             .padding(start = 10.dp, end = 14.dp)
     ) {
         val roomForCapsule = (maxWidth / 2 - 88.dp) * 2
-        val capsuleWidth = roomForCapsule.coerceIn(116.dp, 152.dp)
+        val capsuleWidth = roomForCapsule.coerceIn(132.dp, 176.dp)
 
         Row(
             Modifier.align(Alignment.CenterStart),
@@ -724,6 +726,7 @@ private fun Header(
         } else if (granted) {
             TabCapsule(
                 labels = labels,
+                counts = counts,
                 pagerState = pagerState,
                 onSelect = onSelect,
                 modifier = Modifier
@@ -1005,6 +1008,7 @@ private fun PrimaryPill(text: String, onClick: () -> Unit) {
 @Composable
 private fun TabCapsule(
     labels: List<String>,
+    counts: List<Int>,
     pagerState: PagerState,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier
@@ -1051,6 +1055,18 @@ private fun TabCapsule(
                                 color = lerp(
                                     MaterialTheme.colorScheme.onSurfaceVariant,
                                     MaterialTheme.colorScheme.onSurface,
+                                    weight
+                                )
+                            )
+                            Spacer(Modifier.width(5.dp))
+                            // 数量用比正文小一号的纯文本，不加底色
+                            Text(
+                                counts.getOrElse(index) { 0 }.toString(),
+                                fontSize = 11.5.sp,
+                                fontWeight = if (weight > 0.5f) FontWeight.Medium else FontWeight.Normal,
+                                color = lerp(
+                                    MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.75f),
+                                    MaterialTheme.colorScheme.onSurface.copy(alpha = 0.85f),
                                     weight
                                 )
                             )
