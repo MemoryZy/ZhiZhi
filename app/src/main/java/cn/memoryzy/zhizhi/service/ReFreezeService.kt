@@ -20,6 +20,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.content.ContextCompat
 import cn.memoryzy.zhizhi.MainActivity
 import cn.memoryzy.zhizhi.R
+import cn.memoryzy.zhizhi.core.AliasStore
 import cn.memoryzy.zhizhi.core.Freezer
 import cn.memoryzy.zhizhi.core.FreezePrefs
 import cn.memoryzy.zhizhi.core.FrozenStore
@@ -372,6 +373,21 @@ class ReFreezeService : Service() {
         return changed
     }
 
+    /**
+     * 通知里的应用名：优先用用户在应用内起的自定义名称，没改过就用应用原名称。
+     * 任务里存的是解冻当时的名称，这里现查一次，改名后即时生效。
+     */
+    private fun displayNameOf(task: MonitorTask): String {
+        val custom = runCatching { AliasStore(this).get(task.packageName, task.userId)?.name }
+            .getOrNull()
+            ?.trim()
+            .orEmpty()
+        if (custom.isNotEmpty()) {
+            return if (task.userId != 0) "$custom · 分身" else custom
+        }
+        return task.label
+    }
+
     /** 点通知回到应用主页；已经在后台就把原任务调到前台，不重建界面 */
     private fun contentIntent(): PendingIntent = PendingIntent.getActivity(
         this,
@@ -401,11 +417,12 @@ class ReFreezeService : Service() {
     }
 
     private fun notifyResult(task: MonitorTask, ok: Boolean, reason: String? = null, silent: Boolean = false) {
+        val name = displayNameOf(task)
         val detail = reason?.let { "（$it）" } ?: ""
         val text = when {
-            ok && reason != null -> "${task.label} $reason 后已恢复冻结"
-            ok -> "${task.label} 已关闭，已恢复冻结"
-            else -> "${task.label} 已关闭，但冻结失败"
+            ok && reason != null -> "$name $reason 后已恢复冻结"
+            ok -> "$name 已关闭，已恢复冻结"
+            else -> "$name 已关闭，但冻结失败"
         }
         val builder = NotificationCompat.Builder(this, CHANNEL_RESULT)
             .setSmallIcon(R.drawable.ic_stat_pause)

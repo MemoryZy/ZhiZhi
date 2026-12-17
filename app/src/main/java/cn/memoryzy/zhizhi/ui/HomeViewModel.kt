@@ -444,7 +444,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     MonitorTask(
                         packageName = item.packageName,
                         userId = item.userId,
-                        label = if (item.isClone) "${item.label} · 分身" else item.label,
+                        label = item.displayLabel,
                         protectUntil = System.currentTimeMillis() + 4_000L
                     )
                 )
@@ -461,7 +461,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         if (it.key == item.key) it.copy(enabled = true) else it
                     } else current.apps,
                     message = if (ok) {
-                        "已临时解冻 ${item.label}，关闭后会自动冻结"
+                        "已临时解冻 ${item.displayLabel}，关闭后会自动冻结"
                     } else {
                         "打开失败，请确认 Shizuku 已授权"
                     }
