@@ -27,8 +27,8 @@ android {
         applicationId = "cn.memoryzy.zhizhi"
         minSdk = 26
         targetSdk = 37
-        versionCode = 174
-        versionName = "1.1.32"
+        versionCode = 175
+        versionName = "1.1.33"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }

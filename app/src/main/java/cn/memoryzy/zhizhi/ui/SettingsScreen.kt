@@ -376,6 +376,12 @@ fun DrawerPanel(
             },
             onClick = { onToggleShowSystem(!showSystem) }
         )
+        DrawerRow(
+            iconPainter = painterResource(R.drawable.ic_shield),
+            title = "白名单",
+            trailing = { TrailingArrow() },
+            onClick = onOpenWhitelist
+        )
 
         // 熄屏回冻单独成一块：它由行上的开关控制，跟下面的工具入口分开
         Spacer(Modifier.height(12.dp))
