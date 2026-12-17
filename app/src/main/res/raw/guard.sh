@@ -1,7 +1,8 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v7
+# 知止 后台回冻守护 v8
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
+# v8：支持熄屏到点全冻（读 soff 时间戳），App 进程被回收后仍能按设定时间回冻
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -128,6 +129,28 @@ while [ -f $D/enable ]; do
 
   NOW=$(date +%s)
   : > $D/next
+
+  # 熄屏到点：App 进程可能已被系统回收，只有脚本还在。到点后不看进程和卡片，直接全冻，
+  # 这是「熄屏 N 秒回冻」的最后一道保险（闹钟唤醒 App 那条路径可能被厂商拦掉）
+  if [ -f $D/soff ]; then
+    _due=$(cat $D/soff 2>/dev/null)
+    case "$_due" in
+      ''|*[!0-9]*) _due=0 ;;
+    esac
+    if [ "$_due" -gt 0 ] && [ "$NOW" -ge "$_due" ]; then
+      while IFS='|' read -r PKG USER UID PROT KEEP; do
+        if [ -z "$PKG" ] || [ -z "$USER" ]; then
+          continue
+        fi
+        echo "$(date +%H:%M:%S) freeze $PKG user=$USER (screen off due)" >> $L
+        freeze_user "$PKG" "$USER" "$KEEP"
+      done < "$T"
+      rm -f $D/soff
+      mv -f $D/next $T 2>/dev/null
+      sleep 1
+      continue
+    fi
+  fi
 
   while IFS='|' read -r PKG USER UID PROT KEEP; do
     if [ -z "$PKG" ] || [ -z "$USER" ]; then

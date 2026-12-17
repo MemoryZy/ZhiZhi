@@ -21,13 +21,14 @@ import androidx.core.content.ContextCompat
 import cn.memoryzy.zhizhi.MainActivity
 import cn.memoryzy.zhizhi.R
 import cn.memoryzy.zhizhi.core.AliasStore
-import cn.memoryzy.zhizhi.core.Freezer
 import cn.memoryzy.zhizhi.core.FreezePrefs
+import cn.memoryzy.zhizhi.core.Freezer
 import cn.memoryzy.zhizhi.core.FrozenStore
 import cn.memoryzy.zhizhi.core.MonitorStore
 import cn.memoryzy.zhizhi.core.MonitorTask
 import cn.memoryzy.zhizhi.core.ProcessWatcher
 import cn.memoryzy.zhizhi.core.RecentsProbe
+import cn.memoryzy.zhizhi.core.ScreenOffScheduler
 import cn.memoryzy.zhizhi.core.ShellDaemon
 import cn.memoryzy.zhizhi.core.ShizukuState
 import cn.memoryzy.zhizhi.core.WhitelistStore
@@ -73,10 +74,13 @@ class ReFreezeService : Service() {
                 Intent.ACTION_SCREEN_OFF -> {
                     screenOffAt = SystemClock.elapsedRealtime()
                     screenSwept = false
+                    // 熄屏后系统很快进入休眠，轮询会被挂起，改由闹钟负责到点唤醒
+                    if (store.all().isNotEmpty()) ScreenOffScheduler.arm(this@ReFreezeService)
                 }
                 Intent.ACTION_SCREEN_ON, Intent.ACTION_USER_PRESENT -> {
                     screenOffAt = 0L
                     screenSwept = false
+                    ScreenOffScheduler.cancel(this@ReFreezeService)
                 }
             }
         }
@@ -89,6 +93,11 @@ class ReFreezeService : Service() {
         ensureChannels(this)
         registerScreenReceiver()
         startAsForeground(store.all().size)
+        // 服务被系统重启时屏幕可能已经是黑的，收不到 SCREEN_OFF，这里补一次
+        if (getSystemService(PowerManager::class.java)?.isInteractive == false && store.all().isNotEmpty()) {
+            screenOffAt = SystemClock.elapsedRealtime()
+            ScreenOffScheduler.arm(this)
+        }
         startLoop()
     }
 
@@ -127,7 +136,7 @@ class ReFreezeService : Service() {
             ServiceCompat.startForeground(
                 this,
                 NOTIFICATION_ID,
-                buildProgressNotification(count),
+                buildProgressNotification(this, count),
                 foregroundType()
             )
         }
@@ -359,83 +368,13 @@ class ReFreezeService : Service() {
         if (!ShizukuState.ready()) ShizukuState.refresh()
         if (!ShizukuState.ready()) return false
         screenSwept = true
-        val waited = FreezePrefs.screenOffLabel(this)
-        var changed = false
-        tasks.forEach { task ->
-            val ok = Freezer.freezeIn(this, task.packageName, task.userId)
-            if (ok) {
-                store.remove(task.packageName, task.userId)
-                frozenStore.add(task)
-            }
-            notifyResult(task, ok, reason = "熄屏 $waited", silent = true)
-            changed = true
-        }
-        return changed
-    }
-
-    /**
-     * 通知里的应用名：优先用用户在应用内起的自定义名称，没改过就用应用原名称。
-     * 任务里存的是解冻当时的名称，这里现查一次，改名后即时生效。
-     */
-    private fun displayNameOf(task: MonitorTask): String {
-        val custom = runCatching { AliasStore(this).get(task.packageName, task.userId)?.name }
-            .getOrNull()
-            ?.trim()
-            .orEmpty()
-        if (custom.isNotEmpty()) {
-            return if (task.userId != 0) "$custom · 分身" else custom
-        }
-        return task.label
-    }
-
-    /** 点通知回到应用主页；已经在后台就把原任务调到前台，不重建界面 */
-    private fun contentIntent(): PendingIntent = PendingIntent.getActivity(
-        this,
-        0,
-        Intent(this, MainActivity::class.java).apply {
-            addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
-        },
-        PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
-    )
-
-    private fun buildProgressNotification(count: Int): Notification {
-        val text = if (count > 0) {
-            "$count 个临时解冻应用，关闭后自动冻结"
-        } else {
-            "正在等待临时解冻的应用"
-        }
-        return NotificationCompat.Builder(this, CHANNEL_GUARD)
-            .setSmallIcon(R.drawable.ic_stat_pause)
-            .setContentTitle("知止守护中")
-            .setContentText(text)
-            .setOngoing(true)
-            .setOnlyAlertOnce(true)
-            .setSilent(true)
-            .setPriority(NotificationCompat.PRIORITY_MIN)
-            .setContentIntent(contentIntent())
-            .build()
+        // 这里已经冻完了，闹钟和脚本兜底都不再需要
+        ScreenOffScheduler.cancel(this)
+        return ScreenOffFreezer.freezeAll(this)
     }
 
     private fun notifyResult(task: MonitorTask, ok: Boolean, reason: String? = null, silent: Boolean = false) {
-        val name = displayNameOf(task)
-        val detail = reason?.let { "（$it）" } ?: ""
-        val text = when {
-            ok && reason != null -> "$name $reason 后已恢复冻结"
-            ok -> "$name 已关闭，已恢复冻结"
-            else -> "$name 已关闭，但冻结失败"
-        }
-        val builder = NotificationCompat.Builder(this, CHANNEL_RESULT)
-            .setSmallIcon(R.drawable.ic_stat_pause)
-            .setContentTitle(if (ok) "已重新冻结$detail" else "回冻失败")
-            .setContentText(text)
-            .setAutoCancel(true)
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setContentIntent(contentIntent())
-        if (silent) builder.setSilent(true)
-        val notification = builder.build()
-        runCatching {
-            NotificationManagerCompat.from(this).notify((task.key + ok).hashCode(), notification)
-        }
+        notifyResult(this, task, ok, reason, silent)
     }
 
     companion object {
@@ -444,6 +383,78 @@ class ReFreezeService : Service() {
         private const val CHANNEL_RESULT = "zn_result"
         /** 同一条任务连续冻结失败这么多次才放弃 */
         private const val MAX_FREEZE_TRIES = 5
+
+        internal fun buildProgressNotification(context: Context, count: Int): Notification {
+            val text = if (count > 0) {
+                "$count 个临时解冻应用，关闭后自动冻结"
+            } else {
+                "正在等待临时解冻的应用"
+            }
+            return NotificationCompat.Builder(context, CHANNEL_GUARD)
+                .setSmallIcon(R.drawable.ic_stat_pause)
+                .setContentTitle("知止守护中")
+                .setContentText(text)
+                .setOngoing(true)
+                .setOnlyAlertOnce(true)
+                .setSilent(true)
+                .setPriority(NotificationCompat.PRIORITY_MIN)
+                .setContentIntent(contentIntent(context))
+                .build()
+        }
+
+        internal fun notifyResult(
+            context: Context,
+            task: MonitorTask,
+            ok: Boolean,
+            reason: String? = null,
+            silent: Boolean = false
+        ) {
+            val name = displayNameOf(context, task)
+            val detail = reason?.let { "（$it）" } ?: ""
+            val text = when {
+                ok && reason != null -> "$name $reason 后已恢复冻结"
+                ok -> "$name 已关闭，已恢复冻结"
+                else -> "$name 已关闭，但冻结失败"
+            }
+            val builder = NotificationCompat.Builder(context, CHANNEL_RESULT)
+                .setSmallIcon(R.drawable.ic_stat_pause)
+                .setContentTitle(if (ok) "已重新冻结$detail" else "回冻失败")
+                .setContentText(text)
+                .setAutoCancel(true)
+                .setPriority(NotificationCompat.PRIORITY_DEFAULT)
+                .setContentIntent(contentIntent(context))
+            if (silent) builder.setSilent(true)
+            val notification = builder.build()
+            runCatching {
+                NotificationManagerCompat.from(context)
+                    .notify((task.key + ok).hashCode(), notification)
+            }
+        }
+
+        /**
+         * 通知里的应用名：优先用用户在应用内起的自定义名称，没改过就用应用原名称。
+         * 任务里存的是解冻当时的名称，这里现查一次，改名后即时生效。
+         */
+        private fun displayNameOf(context: Context, task: MonitorTask): String {
+            val custom = runCatching { AliasStore(context).get(task.packageName, task.userId)?.name }
+                .getOrNull()
+                ?.trim()
+                .orEmpty()
+            if (custom.isNotEmpty()) {
+                return if (task.userId != 0) "$custom · 分身" else custom
+            }
+            return task.label
+        }
+
+        /** 点通知回到应用主页；已经在后台就把原任务调到前台，不重建界面 */
+        private fun contentIntent(context: Context): PendingIntent = PendingIntent.getActivity(
+            context,
+            0,
+            Intent(context, MainActivity::class.java).apply {
+                addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+            },
+            PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        )
 
         fun ensureChannels(context: Context) {
             val manager = context.getSystemService(NotificationManager::class.java) ?: return

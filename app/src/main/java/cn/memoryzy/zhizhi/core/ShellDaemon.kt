@@ -18,6 +18,7 @@ object ShellDaemon {
     private const val TASKS = "$DIR/tasks"
     private const val RESULTS = "$DIR/results"
     private const val ENABLE = "$DIR/enable"
+    private const val SCREEN_OFF_DUE = "$DIR/soff"
 
     @Volatile private var installed = false
     @Volatile private var lastPayload = ""
@@ -115,8 +116,20 @@ object ShellDaemon {
 
     /** 停止守护进程（任务清空后调用） */
     fun stop() {
-        ShizukuShell.exec("rm -f $ENABLE; rm -f $DIR/pid")
+        ShizukuShell.exec("rm -f $ENABLE; rm -f $DIR/pid; rm -f $SCREEN_OFF_DUE")
         lastAlive = false
+    }
+
+    /**
+     * 把熄屏到期时刻（Unix 秒）写给守护脚本。
+     * 熄屏后 App 进程会被系统回收，只有脚本还能在设备被唤醒时继续执行。
+     */
+    fun markScreenOffDue(dueAtSeconds: Long): Boolean {
+        return ShizukuShell.exec("echo $dueAtSeconds > $SCREEN_OFF_DUE 2>/dev/null").ok
+    }
+
+    fun clearScreenOffDue() {
+        ShizukuShell.exec("rm -f $SCREEN_OFF_DUE 2>/dev/null")
     }
 
     @Synchronized
