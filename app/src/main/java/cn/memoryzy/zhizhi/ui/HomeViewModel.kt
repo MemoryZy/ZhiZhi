@@ -133,10 +133,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val whitelist = withContext(Dispatchers.IO) {
                 runCatching { whitelistStore.packages() }.getOrDefault(emptySet())
             }
+            // 别名要在这一步就合进来，否则冻结页会先闪一下原名称和原图标
+            val aliases = withContext(Dispatchers.IO) {
+                runCatching { AliasStore(getApplication()).all() }.getOrDefault(emptyMap())
+            }
             val keys = records.mapTo(HashSet()) { it.key }
             _state.update { current ->
                 current.copy(
-                    apps = records.map { it.toItem() },
+                    apps = records.map { record ->
+                        val item = record.toItem()
+                        val alias = aliases[item.key] ?: return@map item
+                        item.copy(aliasName = alias.name, aliasIcon = alias.icon)
+                    },
                     frozenKeys = current.frozenKeys + keys,
                     whitelist = whitelist,
                     showWhitelist = FreezePrefs.showWhitelist(getApplication())
