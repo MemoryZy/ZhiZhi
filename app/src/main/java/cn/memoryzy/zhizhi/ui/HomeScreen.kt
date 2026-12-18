@@ -1547,7 +1547,14 @@ private fun SheetContent(
             }
         }
 
-        Spacer(Modifier.height(16.dp))
+        // 应用信息与功能选项之间加一条分割线，两段内容分开看
+        Spacer(Modifier.height(14.dp))
+        HorizontalDivider(
+            modifier = Modifier.padding(horizontal = 2.dp),
+            thickness = 0.8.dp,
+            color = MaterialTheme.colorScheme.outline.copy(alpha = 0.7f)
+        )
+        Spacer(Modifier.height(4.dp))
 
         // 首项固定是冻结/解冻：已冻结 → 临时解冻并打开；未冻结 → 冻结应用。
         // 白名单作为第二项，已冻结的应用不提供该入口（要先解冻再进白名单）。
