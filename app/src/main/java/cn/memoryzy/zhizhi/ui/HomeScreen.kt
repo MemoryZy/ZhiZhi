@@ -21,9 +21,12 @@ import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
+import androidx.compose.foundation.LocalIndication
+import androidx.compose.foundation.indication
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.PressInteraction
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
-import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
@@ -1363,6 +1366,11 @@ private fun AppRow(
     // 文字：冻结态压暗；图标：只有冻结态去色，正在用（含临时解冻）的保持原色
     val dim = !item.enabled
     val iconDim = !item.enabled && !thawed
+    val scope = rememberCoroutineScope()
+    val interaction = remember { MutableInteractionSource() }
+    val holdAction = rememberUpdatedState(onLongPress)
+    val tapAction = rememberUpdatedState(onClick)
+
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -1380,10 +1388,29 @@ private fun AppRow(
     ) {
         Row(
             Modifier
-                .combinedClickable(
-                    onClick = onClick,
-                    onLongClick = onLongPress
-                )
+                .indication(interaction, LocalIndication.current)
+                .pointerInput(Unit) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown()
+                        val press = PressInteraction.Press(down.position)
+                        scope.launch { interaction.emit(press) }
+                        var fired = false
+                        val hold = scope.launch {
+                            delay(3000L)
+                            fired = true
+                            holdAction.value?.invoke()
+                        }
+                        val up = waitForUpOrCancellation()
+                        hold.cancel()
+                        scope.launch {
+                            interaction.emit(
+                                if (up != null) PressInteraction.Release(press)
+                                else PressInteraction.Cancel(press)
+                            )
+                        }
+                        if (up != null && !fired) tapAction.value()
+                    }
+                }
                 .padding(horizontal = 15.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
