@@ -615,7 +615,7 @@ private fun HideDialog(item: AppItem, onConfirm: () -> Unit, onDismiss: () -> Un
                     Modifier.padding(start = 26.dp, end = 26.dp, top = 20.dp, bottom = 4.dp)
                 ) {
                     Text(
-                        "隐藏后不再出现在已冻结列表：",
+                        "是否隐藏此应用",
                         fontSize = 15.sp,
                         lineHeight = 21.sp,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
