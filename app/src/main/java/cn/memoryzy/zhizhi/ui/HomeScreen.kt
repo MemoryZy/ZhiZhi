@@ -23,9 +23,11 @@ import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.combinedClickable
 import androidx.compose.foundation.gestures.awaitEachGesture
 import androidx.compose.foundation.gestures.awaitFirstDown
 import androidx.compose.foundation.gestures.detectTapGestures
+import androidx.compose.foundation.gestures.waitForUpOrCancellation
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -69,6 +71,7 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.BottomSheetDefaults
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -83,6 +86,7 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDrawerState
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -143,6 +147,7 @@ import cn.memoryzy.zhizhi.core.Poems
 import cn.memoryzy.zhizhi.core.ShizukuState
 import cn.memoryzy.zhizhi.ui.theme.TitleFont
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -166,8 +171,10 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     var diagOpen by rememberSaveable { mutableStateOf(false) }
     // 白名单独立成页：侧边栏点进来，返回回到主页
     var whitelistOpen by rememberSaveable { mutableStateOf(false) }
+    var hiddenOpen by rememberSaveable { mutableStateOf(false) }
+    var hideCandidate by remember { mutableStateOf<AppItem?>(null) }
     // 覆盖页统一口径：诊断与白名单任一页面打开时，主页交互全部让位
-    val pageOpen = diagOpen || whitelistOpen
+    val pageOpen = diagOpen || whitelistOpen || hiddenOpen
     // 搜索是标题行的临时状态：点右侧放大镜铺开，返回或失焦后收起
     var searchOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -209,6 +216,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
 
     BackHandler(enabled = diagOpen) { diagOpen = false }
     BackHandler(enabled = whitelistOpen) { whitelistOpen = false }
+    BackHandler(enabled = hiddenOpen) { hiddenOpen = false }
     // 搜索框铺开时，返回键先收起搜索，不直接退出应用
     BackHandler(enabled = searchOpen && !pageOpen && !drawerState.isOpen) {
         searchOpen = false
@@ -361,7 +369,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                                 refreshing = state.refreshing == filter && !state.loading,
                                 onRefresh = { viewModel.refresh(filter) },
                                 onToggle = viewModel::toggleFreeze,
-                                onOpen = { sheetItem = it }
+                                onOpen = { sheetItem = it },
+                                onHide = { hideCandidate = it }
                             )
                         }
                     }
@@ -380,10 +389,18 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                 exit = fadeOut(animationSpec = tween(140)),
                 modifier = Modifier.align(Alignment.BottomEnd)
             ) {
-                RefreshFab(busy = fabBusy) {
-                    ShizukuState.refresh()
-                    viewModel.refresh(pageFilter)
-                }
+                RefreshFab(
+                    busy = fabBusy,
+                    onClick = {
+                        ShizukuState.refresh()
+                        viewModel.refresh(pageFilter)
+                    },
+                    onSecret = {
+                        if (pagerState.currentPage == filters.indexOf(HomeViewModel.Filter.FROZEN)) {
+                            hiddenOpen = true
+                        }
+                    }
+                )
             }
 
             // 诊断程序是独立页面：从右侧推入、返回推回
@@ -434,6 +451,31 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                             viewModel.removeWhitelist(packageName, label)
                         },
                         onBack = { whitelistOpen = false }
+                    )
+                }
+            }
+
+            AnimatedVisibility(
+                visible = hiddenOpen,
+                enter = slideInHorizontally(
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                    initialOffsetX = { it }
+                ) + fadeIn(animationSpec = tween(180)),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    targetOffsetX = { it }
+                ) + fadeOut(animationSpec = tween(160))
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) { detectTapGestures { } }
+                ) {
+                    HiddenScreen(
+                        apps = state.hiddenApps,
+                        onUnhide = viewModel::unhideApp,
+                        onBack = { hiddenOpen = false }
                     )
                 }
             }
@@ -488,6 +530,36 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     }
 
     // 改名换图标：面板先收起，再在这个弹窗里改，保存后列表立刻跟着变
+    val hiding = hideCandidate
+    if (hiding != null) {
+        AlertDialog(
+            onDismissRequest = { hideCandidate = null },
+            shape = RoundedCornerShape(24.dp),
+            containerColor = MaterialTheme.colorScheme.surface,
+            titleContentColor = MaterialTheme.colorScheme.onSurface,
+            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+            title = {
+                Text("隐藏应用", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+            },
+            text = {
+                Text("在已冻结列表中隐藏「${hiding.displayLabel}」", fontSize = 13.5.sp)
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    viewModel.hideApp(hiding)
+                    hideCandidate = null
+                }) {
+                    Text("隐藏", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
+                }
+            },
+            dismissButton = {
+                TextButton(onClick = { hideCandidate = null }) {
+                    Text("取消", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                }
+            }
+        )
+    }
+
     val editing = aliasItem
     if (editing != null) {
         AliasDialog(
@@ -1084,7 +1156,7 @@ private fun TabCapsule(
  * 下方留出更多空隙，避免和手势导航条挤在一起。
  */
 @Composable
-private fun RefreshFab(busy: Boolean, onClick: () -> Unit) {
+private fun RefreshFab(busy: Boolean, onClick: () -> Unit, onSecret: () -> Unit) {
     val transition = rememberInfiniteTransition(label = "refresh")
     val angle by transition.animateFloat(
         initialValue = 0f,
@@ -1093,18 +1165,42 @@ private fun RefreshFab(busy: Boolean, onClick: () -> Unit) {
         label = "refreshAngle"
     )
 
+    var pressed by remember { mutableStateOf(false) }
+    var secretFired by remember { mutableStateOf(false) }
+    var holdJob by remember { mutableStateOf<Job?>(null) }
+    val scope = rememberCoroutineScope()
+
     Surface(
-        onClick = onClick,
         shape = CircleShape,
-        color = if (busy) {
-            MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
-        } else {
-            MaterialTheme.colorScheme.primary
+        color = when {
+            busy -> MaterialTheme.colorScheme.primary.copy(alpha = 0.85f)
+            pressed -> MaterialTheme.colorScheme.primary.copy(alpha = 0.92f)
+            else -> MaterialTheme.colorScheme.primary
         },
         modifier = Modifier
             .navigationBarsPadding()
             .padding(end = 22.dp, bottom = 40.dp)
             .size(58.dp)
+            .pointerInput(onClick, onSecret) {
+                awaitEachGesture {
+                    awaitFirstDown()
+                    pressed = true
+                    secretFired = false
+                    holdJob?.cancel()
+                    holdJob = scope.launch {
+                        delay(3000L)
+                        if (pressed) {
+                            secretFired = true
+                            onSecret()
+                        }
+                    }
+                    val up = waitForUpOrCancellation()
+                    pressed = false
+                    holdJob?.cancel()
+                    holdJob = null
+                    if (up != null && !secretFired) onClick()
+                }
+            }
     ) {
         Box(Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
             Icon(
@@ -1128,7 +1224,8 @@ private fun AppListPage(
     refreshing: Boolean,
     onRefresh: () -> Unit,
     onToggle: (AppItem) -> Unit,
-    onOpen: (AppItem) -> Unit
+    onOpen: (AppItem) -> Unit,
+    onHide: (AppItem) -> Unit
 ) {
     val apps = state.appsFor(filter)
     val thawedKeys = state.thawedKeys
@@ -1156,7 +1253,12 @@ private fun AppListPage(
                     thawed = item.key in thawedKeys,
                     whitelisted = item.packageName in state.whitelist,
                     onClick = { onOpen(item) },
-                    onToggle = { onToggle(item) }
+                    onToggle = { onToggle(item) },
+                    onLongPress = if (filter == HomeViewModel.Filter.FROZEN) {
+                        { onHide(item) }
+                    } else {
+                        null
+                    }
                 )
             }
             if (!state.loading && apps.isEmpty()) {
@@ -1182,7 +1284,8 @@ private fun AppRow(
     thawed: Boolean,
     whitelisted: Boolean,
     onClick: () -> Unit,
-    onToggle: () -> Unit
+    onToggle: () -> Unit,
+    onLongPress: (() -> Unit)? = null
 ) {
     // 文字：冻结态压暗；图标：只有冻结态去色，正在用（含临时解冻）的保持原色
     val dim = !item.enabled
@@ -1204,7 +1307,10 @@ private fun AppRow(
     ) {
         Row(
             Modifier
-                .clickable(onClick = onClick)
+                .combinedClickable(
+                    onClick = onClick,
+                    onLongClick = onLongPress
+                )
                 .padding(horizontal = 15.dp, vertical = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {

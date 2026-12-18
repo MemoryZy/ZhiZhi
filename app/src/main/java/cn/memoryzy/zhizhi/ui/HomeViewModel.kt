@@ -15,6 +15,7 @@ import cn.memoryzy.zhizhi.core.Freezer
 import cn.memoryzy.zhizhi.core.FreezePrefs
 import cn.memoryzy.zhizhi.core.FrozenAudit
 import cn.memoryzy.zhizhi.core.FrozenStore
+import cn.memoryzy.zhizhi.core.HiddenStore
 import cn.memoryzy.zhizhi.core.MonitorStore
 import cn.memoryzy.zhizhi.core.MonitorTask
 import cn.memoryzy.zhizhi.core.ShellDaemon
@@ -60,7 +61,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         /** 列表里是否显示白名单应用 */
         val showWhitelist: Boolean = true,
         /** 列表里是否显示系统应用 */
-        val showSystem: Boolean = false
+        val showSystem: Boolean = false,
+        val hiddenKeys: Set<String> = emptySet()
     ) {
         /** 正在临时解冻（有守护任务盯着）的应用 */
         val thawedKeys: Set<String> get() = tasks.map { it.key }.toSet()
@@ -74,7 +76,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     // 两个页面不重复出现同一个应用
                     Filter.ALL -> item.key !in frozenKeys
                     // 冻结页只显示本应用冻结的；临时解冻中的也留着，只是恢复彩色并标注状态
-                    Filter.FROZEN -> item.key in frozenKeys
+                    Filter.FROZEN -> item.key in frozenKeys && item.key !in hiddenKeys
                 }
                 val matchQuery = keyword.isEmpty() ||
                     item.label.contains(keyword, ignoreCase = true) ||
@@ -89,18 +91,24 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
 
         /** 与冻结页口径一致：只统计本应用冻结过的 */
-        val frozenCount: Int get() = apps.count { !it.enabled && it.key in frozenKeys }
+        val frozenCount: Int get() = apps.count { !it.enabled && it.key in frozenKeys && it.key !in hiddenKeys }
+
+        val hiddenApps: List<AppItem>
+            get() = apps.filter { it.key in hiddenKeys }
+                .sortedWith(compareBy({ it.displayLabel.lowercase() }, { it.packageName }, { it.userId }))
     }
 
     private val store = MonitorStore(application)
     private val frozenStore = FrozenStore(application)
     private val whitelistStore = WhitelistStore(application)
+    private val hiddenStore = HiddenStore(application)
 
     private data class Snapshot(
         val users: List<UserAccount>,
         val apps: List<AppItem>,
         val frozenKeys: Set<String>,
-        val whitelist: Set<String>
+        val whitelist: Set<String>,
+        val hiddenKeys: Set<String>
     )
 
     private var lastAuditAt = 0L
@@ -137,6 +145,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val aliases = withContext(Dispatchers.IO) {
                 runCatching { AliasStore(getApplication()).all() }.getOrDefault(emptyMap())
             }
+            val hidden = withContext(Dispatchers.IO) {
+                runCatching { hiddenStore.all() }.getOrDefault(emptySet())
+            }
             val keys = records.mapTo(HashSet()) { it.key }
             _state.update { current ->
                 current.copy(
@@ -147,6 +158,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     },
                     frozenKeys = current.frozenKeys + keys,
                     whitelist = whitelist,
+                    hiddenKeys = hidden,
                     showWhitelist = FreezePrefs.showWhitelist(getApplication())
                 )
             }
@@ -231,7 +243,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         // 系统应用一并扫进来，是否展示交给 appsFor 按开关过滤，切换开关时无需重扫
                         apps = AppScanner.scan(getApplication(), includeSystem = true),
                         frozenKeys = loadFrozenKeys(),
-                        whitelist = WhitelistStore(getApplication()).packages()
+                        whitelist = WhitelistStore(getApplication()).packages(),
+                        hiddenKeys = hiddenStore.all()
                     )
                     // 顺手存一份，下次冷启动直接铺出来
                     AppCache.save(getApplication(), snapshot.apps)
@@ -252,6 +265,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         apps = snapshot.apps,
                         frozenKeys = snapshot.frozenKeys,
                         whitelist = snapshot.whitelist,
+                        hiddenKeys = snapshot.hiddenKeys,
                         showWhitelist = FreezePrefs.showWhitelist(getApplication()),
                         showSystem = FreezePrefs.showSystem(getApplication()),
                         userCount = snapshot.users.size.coerceAtLeast(1),
@@ -436,6 +450,20 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             _state.update { it.copy(whitelist = whitelist) }
             refresh()
             _state.update { it.copy(message = "已将 $label 移出白名单") }
+        }
+    }
+
+    fun hideApp(item: AppItem) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { hiddenStore.add(item.key) }
+            _state.update { it.copy(hiddenKeys = it.hiddenKeys + item.key) }
+        }
+    }
+
+    fun unhideApp(item: AppItem) {
+        viewModelScope.launch {
+            withContext(Dispatchers.IO) { hiddenStore.remove(item.key) }
+            _state.update { it.copy(hiddenKeys = it.hiddenKeys - item.key) }
         }
     }
 
