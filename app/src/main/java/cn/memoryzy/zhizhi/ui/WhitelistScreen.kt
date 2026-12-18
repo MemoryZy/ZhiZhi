@@ -62,10 +62,9 @@ fun WhitelistScreen(
 ) {
     val context = LocalContext.current
 
-    // 显示名随白名单一起存在偏好里，这里读一份，按名称排序
+    // 显示名随白名单一起存在偏好里，这里读一份，按加入先后排列
     val entries = remember(whitelist) {
         WhitelistStore(context).all().toList()
-            .sortedBy { it.second.lowercase() }
     }
 
     Column(

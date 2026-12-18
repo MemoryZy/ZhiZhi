@@ -94,8 +94,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         val frozenCount: Int get() = apps.count { !it.enabled && it.key in frozenKeys && it.key !in hiddenKeys }
 
         val hiddenApps: List<AppItem>
-            get() = apps.filter { it.key in hiddenKeys }
-                .sortedWith(compareBy({ it.displayLabel.lowercase() }, { it.packageName }, { it.userId }))
+            get() {
+                val order = hiddenKeys.withIndex().associate { it.value to it.index }
+                return apps.filter { it.key in order }.sortedBy { order[it.key] }
+            }
     }
 
     private val store = MonitorStore(application)
@@ -146,7 +148,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 runCatching { AliasStore(getApplication()).all() }.getOrDefault(emptyMap())
             }
             val hidden = withContext(Dispatchers.IO) {
-                runCatching { hiddenStore.all() }.getOrDefault(emptySet())
+                runCatching { hiddenStore.all() }.getOrElse { LinkedHashSet() }
             }
             val keys = records.mapTo(HashSet()) { it.key }
             _state.update { current ->
