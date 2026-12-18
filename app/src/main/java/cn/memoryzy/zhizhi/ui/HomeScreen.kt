@@ -476,6 +476,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                 ) {
                     HiddenScreen(
                         apps = state.hiddenApps,
+                        thawedKeys = state.thawedKeys,
                         onUnhide = viewModel::unhideApp,
                         onOpen = { sheetItem = it },
                         onBack = { hiddenOpen = false }
@@ -1573,7 +1574,7 @@ private val WhitelistAddIcon by lazy { whitelistVector(WHITELIST_MARK_CHECK) }
 private val WhitelistRemoveIcon by lazy { whitelistVector(WHITELIST_MARK_MINUS) }
 
 @Composable
-private fun TinyBadge(text: String, color: Color, background: Color) {
+fun TinyBadge(text: String, color: Color, background: Color) {
     Text(
         text,
         fontSize = 10.sp,

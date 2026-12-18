@@ -30,6 +30,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
@@ -40,6 +41,7 @@ import cn.memoryzy.zhizhi.core.AppItem
 @Composable
 fun HiddenScreen(
     apps: List<AppItem>,
+    thawedKeys: Set<String>,
     onUnhide: (AppItem) -> Unit,
     onOpen: (AppItem) -> Unit,
     onBack: () -> Unit
@@ -104,7 +106,12 @@ fun HiddenScreen(
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 items(apps, key = { it.key }) { item ->
-                    HiddenRow(item = item, onUnhide = { onUnhide(item) }, onOpen = { onOpen(item) })
+                    HiddenRow(
+                        item = item,
+                        thawed = item.key in thawedKeys,
+                        onUnhide = { onUnhide(item) },
+                        onOpen = { onOpen(item) }
+                    )
                 }
             }
         }
@@ -112,11 +119,23 @@ fun HiddenScreen(
 }
 
 @Composable
-private fun HiddenRow(item: AppItem, onUnhide: () -> Unit, onOpen: () -> Unit) {
+private fun HiddenRow(
+    item: AppItem,
+    thawed: Boolean,
+    onUnhide: () -> Unit,
+    onOpen: () -> Unit
+) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
-        border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline),
+        border = BorderStroke(
+            1.dp,
+            if (thawed) {
+                MaterialTheme.colorScheme.primary.copy(alpha = 0.5f)
+            } else {
+                MaterialTheme.colorScheme.outline
+            }
+        ),
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 6.dp)
@@ -127,9 +146,13 @@ private fun HiddenRow(item: AppItem, onUnhide: () -> Unit, onOpen: () -> Unit) {
                 .padding(start = 15.dp, end = 8.dp, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
-            AppIcon(item, size = 46, dim = true)
+            AppIcon(item, size = 46, dim = !item.enabled && !thawed)
             Spacer(Modifier.width(14.dp))
-            Column(Modifier.weight(1f)) {
+            Column(
+                Modifier
+                    .weight(1f)
+                    .alpha(if (item.enabled) 1f else 0.42f)
+            ) {
                 Text(
                     item.displayLabel,
                     fontSize = 16.5.sp,
@@ -139,13 +162,24 @@ private fun HiddenRow(item: AppItem, onUnhide: () -> Unit, onOpen: () -> Unit) {
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(Modifier.height(4.dp))
-                Text(
-                    item.packageName,
-                    fontSize = 11.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant,
-                    maxLines = 1,
-                    overflow = TextOverflow.Ellipsis
-                )
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    if (thawed) {
+                        TinyBadge(
+                            "临时解冻",
+                            MaterialTheme.colorScheme.primary,
+                            MaterialTheme.colorScheme.primaryContainer
+                        )
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(
+                        item.packageName,
+                        fontSize = 11.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.weight(1f)
+                    )
+                }
             }
             Spacer(Modifier.width(8.dp))
             Box(
