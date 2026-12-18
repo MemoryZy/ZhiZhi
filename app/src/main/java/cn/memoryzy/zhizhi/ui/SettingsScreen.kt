@@ -787,7 +787,7 @@ private fun AboutDialog(
         Surface(
             shape = RoundedCornerShape(28.dp),
             color = MaterialTheme.colorScheme.surface,
-            border = BorderStroke(1.dp, MaterialTheme.colorScheme.outline)
+            border = BorderStroke(1.2.dp, MaterialTheme.colorScheme.primary.copy(alpha = 0.32f))
         ) {
             Column(
                 Modifier.padding(start = 22.dp, end = 14.dp, top = 22.dp, bottom = 12.dp)
