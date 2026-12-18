@@ -354,12 +354,6 @@ fun DrawerPanel(
             },
             onClick = { showScreenOffDialog = true }
         )
-        DrawerRow(
-            iconPainter = painterResource(R.drawable.ic_shield),
-            title = "白名单",
-            trailing = { TrailingArrow() },
-            onClick = onOpenWhitelist
-        )
         // 行尾只留开关，点行内任意处都能切换
         DrawerRow(
             iconPainter = painterResource(R.drawable.ic_apps),
