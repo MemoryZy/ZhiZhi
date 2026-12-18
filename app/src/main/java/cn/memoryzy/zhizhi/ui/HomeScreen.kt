@@ -675,7 +675,7 @@ private fun Header(
             .padding(start = 10.dp, end = 14.dp)
     ) {
         val roomForCapsule = (maxWidth / 2 - 88.dp) * 2
-        val capsuleWidth = roomForCapsule.coerceIn(132.dp, 176.dp)
+        val capsuleWidth = roomForCapsule.coerceIn(116.dp, 152.dp)
 
         Row(
             Modifier.align(Alignment.CenterStart),
