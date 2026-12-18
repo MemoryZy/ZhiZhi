@@ -864,12 +864,14 @@ private fun AboutDialog(
 
                 Spacer(Modifier.height(14.dp))
                 Text(
-                    "无需 root，借助 Shizuku 收起暂时不用的应用",
+                    "借助 Shizuku 冻结暂不使用的应用",
                     fontSize = 12.5.sp,
                     lineHeight = 19.sp,
-                    maxLines = 2,
+                    maxLines = 1,
                     overflow = TextOverflow.Ellipsis,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f)
+                    textAlign = TextAlign.Center,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.85f),
+                    modifier = Modifier.fillMaxWidth()
                 )
 
                 Spacer(Modifier.height(16.dp))
