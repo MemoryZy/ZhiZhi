@@ -477,6 +477,8 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     HiddenScreen(
                         apps = state.hiddenApps,
                         thawedKeys = state.thawedKeys,
+                        refreshing = state.refreshing != null && !state.loading,
+                        onRefresh = { viewModel.refresh(HomeViewModel.Filter.FROZEN) },
                         onUnhide = viewModel::unhideApp,
                         onOpen = { sheetItem = it },
                         onBack = { hiddenOpen = false }

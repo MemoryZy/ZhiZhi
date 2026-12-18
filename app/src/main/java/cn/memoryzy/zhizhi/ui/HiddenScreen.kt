@@ -25,6 +25,7 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -42,6 +43,8 @@ import cn.memoryzy.zhizhi.core.AppItem
 fun HiddenScreen(
     apps: List<AppItem>,
     thawedKeys: Set<String>,
+    refreshing: Boolean,
+    onRefresh: () -> Unit,
     onUnhide: (AppItem) -> Unit,
     onOpen: (AppItem) -> Unit,
     onBack: () -> Unit
@@ -86,32 +89,38 @@ fun HiddenScreen(
 
         Spacer(Modifier.height(14.dp))
 
-        if (apps.isEmpty()) {
-            Box(
-                Modifier
-                    .fillMaxWidth()
-                    .weight(1f),
-                contentAlignment = Alignment.Center
-            ) {
-                Text(
-                    "没有隐藏的应用",
-                    fontSize = 14.sp,
-                    color = MaterialTheme.colorScheme.onSurfaceVariant
-                )
-            }
-        } else {
-            LazyColumn(
-                Modifier.weight(1f),
-                contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
-                verticalArrangement = Arrangement.spacedBy(0.dp)
-            ) {
-                items(apps, key = { it.key }) { item ->
-                    HiddenRow(
-                        item = item,
-                        thawed = item.key in thawedKeys,
-                        onUnhide = { onUnhide(item) },
-                        onOpen = { onOpen(item) }
+        PullToRefreshBox(
+            isRefreshing = refreshing,
+            onRefresh = onRefresh,
+            modifier = Modifier
+                .fillMaxWidth()
+                .weight(1f)
+        ) {
+            if (apps.isEmpty()) {
+                Box(
+                    Modifier.fillMaxSize(),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text(
+                        "没有隐藏的应用",
+                        fontSize = 14.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
+                }
+            } else {
+                LazyColumn(
+                    Modifier.fillMaxSize(),
+                    contentPadding = PaddingValues(top = 2.dp, bottom = 24.dp),
+                    verticalArrangement = Arrangement.spacedBy(0.dp)
+                ) {
+                    items(apps, key = { it.key }) { item ->
+                        HiddenRow(
+                            item = item,
+                            thawed = item.key in thawedKeys,
+                            onUnhide = { onUnhide(item) },
+                            onOpen = { onOpen(item) }
+                        )
+                    }
                 }
             }
         }
