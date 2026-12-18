@@ -63,7 +63,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Lock
 import androidx.compose.material.icons.rounded.Menu
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -71,7 +70,6 @@ import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.BottomSheetDefaults
-import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -163,7 +161,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     val context = LocalContext.current
     val snackbarHostState = remember { SnackbarHostState() }
     var sheetItem by remember { mutableStateOf<AppItem?>(null) }
-    var aliasItem by remember { mutableStateOf<AppItem?>(null) }
     // 每次启动随机一句诗，同一次运行里不换；诗句落在侧边栏
     val poem = remember { Poems.random() }
     var shizukuInfoOpen by remember { mutableStateOf(false) }
@@ -503,10 +500,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     sheetItem = null
                     viewModel.tempOpen(current)
                 },
-                onEditAlias = {
-                    sheetItem = null
-                    aliasItem = current
-                },
                 onWhitelist = {
                     sheetItem = null
                     viewModel.toggleWhitelist(current)
@@ -529,46 +522,15 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
         }
     }
 
-    // 改名换图标：面板先收起，再在这个弹窗里改，保存后列表立刻跟着变
     val hiding = hideCandidate
     if (hiding != null) {
-        AlertDialog(
-            onDismissRequest = { hideCandidate = null },
-            shape = RoundedCornerShape(24.dp),
-            containerColor = MaterialTheme.colorScheme.surface,
-            titleContentColor = MaterialTheme.colorScheme.onSurface,
-            textContentColor = MaterialTheme.colorScheme.onSurfaceVariant,
-            title = {
-                Text("隐藏应用", fontSize = 17.sp, fontWeight = FontWeight.SemiBold)
+        HideDialog(
+            item = hiding,
+            onConfirm = {
+                viewModel.hideApp(hiding)
+                hideCandidate = null
             },
-            text = {
-                Text("在已冻结列表中隐藏「${hiding.displayLabel}」", fontSize = 13.5.sp)
-            },
-            confirmButton = {
-                TextButton(onClick = {
-                    viewModel.hideApp(hiding)
-                    hideCandidate = null
-                }) {
-                    Text("隐藏", fontSize = 14.sp, color = MaterialTheme.colorScheme.primary)
-                }
-            },
-            dismissButton = {
-                TextButton(onClick = { hideCandidate = null }) {
-                    Text("取消", fontSize = 14.sp, color = MaterialTheme.colorScheme.onSurfaceVariant)
-                }
-            }
-        )
-    }
-
-    val editing = aliasItem
-    if (editing != null) {
-        AliasDialog(
-            item = editing,
-            onDismiss = { aliasItem = null },
-            onSave = { name, iconKey ->
-                aliasItem = null
-                viewModel.setAlias(editing, name, iconKey)
-            }
+            onDismiss = { hideCandidate = null }
         )
     }
 
@@ -584,6 +546,117 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     Toast.makeText(context, "未找到 Shizuku，请先安装并启动", Toast.LENGTH_SHORT).show()
                 }
             }
+        )
+    }
+}
+
+@Composable
+private fun HideDialog(item: AppItem, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(usePlatformDefaultWidth = false)
+    ) {
+        Surface(
+            shape = RoundedCornerShape(28.dp),
+            color = MaterialTheme.colorScheme.surface,
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 34.dp)
+        ) {
+            Column {
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(start = 24.dp, end = 10.dp, top = 20.dp, bottom = 16.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Icon(
+                        Icons.Rounded.Lock,
+                        contentDescription = null,
+                        tint = MaterialTheme.colorScheme.primary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                    Spacer(Modifier.width(12.dp))
+                    Text(
+                        "隐藏应用",
+                        fontSize = 19.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        Modifier
+                            .size(40.dp)
+                            .clip(CircleShape)
+                            .clickable(onClick = onDismiss),
+                        contentAlignment = Alignment.Center
+                    ) {
+                        Icon(
+                            Icons.Rounded.Close,
+                            contentDescription = "关闭",
+                            tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
+                }
+
+                HorizontalDivider(
+                    thickness = 0.8.dp,
+                    color = MaterialTheme.colorScheme.outline.copy(alpha = 0.6f)
+                )
+
+                Column(
+                    Modifier.padding(start = 26.dp, end = 26.dp, top = 20.dp, bottom = 4.dp)
+                ) {
+                    Text(
+                        "隐藏后不再出现在已冻结列表：",
+                        fontSize = 15.sp,
+                        lineHeight = 21.sp,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    HideBullet(item.displayLabel)
+                    Spacer(Modifier.height(10.dp))
+                    HideBullet(item.packageName)
+                }
+
+                Row(
+                    Modifier
+                        .fillMaxWidth()
+                        .padding(end = 14.dp, top = 8.dp, bottom = 8.dp),
+                    horizontalArrangement = Arrangement.End,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    TextButton(onClick = onConfirm) {
+                        Text(
+                            "隐藏",
+                            fontSize = 15.sp,
+                            fontWeight = FontWeight.Medium,
+                            color = MaterialTheme.colorScheme.primary
+                        )
+                    }
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun HideBullet(text: String) {
+    Row(verticalAlignment = Alignment.CenterVertically) {
+        Box(
+            Modifier
+                .size(7.dp)
+                .clip(CircleShape)
+                .background(MaterialTheme.colorScheme.primary)
+        )
+        Spacer(Modifier.width(12.dp))
+        Text(
+            text,
+            fontSize = 14.5.sp,
+            color = MaterialTheme.colorScheme.onSurface,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
         )
     }
 }
@@ -1613,7 +1686,6 @@ private fun SheetContent(
     whitelisted: Boolean,
     guarding: Boolean,
     onTempOpen: () -> Unit,
-    onEditAlias: () -> Unit,
     onWhitelist: () -> Unit,
     onShortcut: () -> Unit,
     onCopy: () -> Unit,
@@ -1675,17 +1747,7 @@ private fun SheetContent(
                         onClick = onTempOpen
                     )
                 )
-                // 改名称和图标只对被冻结的应用开放：改名换图标就是为了让列表里看不出原样
-                add(
-                    SheetItem(
-                        icon = Icons.Rounded.Edit,
-                        title = "修改名称与图标",
-                        subtitle = "只改应用内的显示，可选内置图标",
-                        enabled = !busy,
-                        onClick = onEditAlias
-                    )
-                )
-            } else {
+                } else {
                 add(
                     SheetItem(
                         icon = Icons.Rounded.Lock,
