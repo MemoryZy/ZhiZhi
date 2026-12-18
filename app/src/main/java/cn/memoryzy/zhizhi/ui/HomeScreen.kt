@@ -9,6 +9,7 @@ import android.widget.Toast
 import androidx.activity.compose.BackHandler
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.FastOutLinearInEasing
 import androidx.compose.animation.core.FastOutSlowInEasing
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.animateFloat
@@ -17,6 +18,7 @@ import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.foundation.BorderStroke
@@ -208,6 +210,14 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
         }
     }
 
+    // 搜索框收起的动画播完再清筛选条件，避免列表在动画中途整块跳回
+    LaunchedEffect(searchOpen) {
+        if (!searchOpen) {
+            delay(210)
+            viewModel.setQuery("")
+        }
+    }
+
     LaunchedEffect(state.message) {
         val message = state.message
         if (message != null) {
@@ -222,7 +232,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     // 搜索框铺开时，返回键先收起搜索，不直接退出应用
     BackHandler(enabled = searchOpen && !pageOpen && !drawerState.isOpen) {
         searchOpen = false
-        viewModel.setQuery("")
     }
     BackHandler(enabled = drawerState.isOpen && !pageOpen) {
         scope.launch { drawerState.close() }
@@ -302,7 +311,6 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     onOpenSearch = { searchOpen = true },
                     onCloseSearch = {
                         searchOpen = false
-                        viewModel.setQuery("")
                     },
                     onMenu = {
                         searchOpen = false
@@ -821,7 +829,7 @@ private fun Header(
         if (searchOpen) {
             fieldAlive = true
         } else if (fieldAlive) {
-            delay(180)
+            delay(210)
             fieldAlive = false
         }
     }
@@ -856,17 +864,23 @@ private fun Header(
                     modifier = Modifier.size(21.dp)
                 )
             }
-            if (!showingField) {
-                Spacer(Modifier.width(8.dp))
-                // 左侧字标：只做标识，不参与点击
-                Text(
-                    text = "知止",
-                    fontFamily = TitleFont,
-                    fontSize = 18.sp,
-                    fontWeight = FontWeight.SemiBold,
-                    letterSpacing = 1.5.sp,
-                    color = MaterialTheme.colorScheme.onSurface
-                )
+            AnimatedVisibility(
+                visible = !showingField,
+                enter = fadeIn(tween(durationMillis = 220)),
+                exit = fadeOut(tween(durationMillis = 90))
+            ) {
+                Row(verticalAlignment = Alignment.CenterVertically) {
+                    Spacer(Modifier.width(8.dp))
+                    // 左侧字标：只做标识，不参与点击
+                    Text(
+                        text = "知止",
+                        fontFamily = TitleFont,
+                        fontSize = 18.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        letterSpacing = 1.5.sp,
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
             }
         }
 
@@ -882,31 +896,45 @@ private fun Header(
                     .fillMaxWidth()
                     .padding(start = 48.dp)
             )
-        } else if (granted) {
-            TabCapsule(
-                labels = labels,
-                counts = counts,
-                pagerState = pagerState,
-                onSelect = onSelect,
-                modifier = Modifier
-                    .align(Alignment.Center)
-                    .width(capsuleWidth)
-            )
-            Box(
-                Modifier
-                    .align(Alignment.CenterEnd)
-                    .size(40.dp)
-                    .clip(CircleShape)
-                    .background(circleBg)
-                    .clickable(onClick = onOpenSearch),
-                contentAlignment = Alignment.Center
+        }
+        if (granted) {
+            AnimatedVisibility(
+                visible = !showingField,
+                enter = fadeIn(tween(durationMillis = 220, delayMillis = 60)) +
+                    scaleIn(tween(durationMillis = 220, delayMillis = 60), initialScale = 0.94f),
+                exit = fadeOut(tween(durationMillis = 80)),
+                modifier = Modifier.align(Alignment.Center)
             ) {
-                Icon(
-                    Icons.Rounded.Search,
-                    contentDescription = "搜索",
-                    tint = MaterialTheme.colorScheme.onSurface,
-                    modifier = Modifier.size(20.dp)
+                TabCapsule(
+                    labels = labels,
+                    counts = counts,
+                    pagerState = pagerState,
+                    onSelect = onSelect,
+                    modifier = Modifier.width(capsuleWidth)
                 )
+            }
+            AnimatedVisibility(
+                visible = !showingField,
+                enter = fadeIn(tween(durationMillis = 220, delayMillis = 60)) +
+                    scaleIn(tween(durationMillis = 220, delayMillis = 60), initialScale = 0.9f),
+                exit = fadeOut(tween(durationMillis = 80)),
+                modifier = Modifier.align(Alignment.CenterEnd)
+            ) {
+                Box(
+                    Modifier
+                        .size(40.dp)
+                        .clip(CircleShape)
+                        .background(circleBg)
+                        .clickable(onClick = onOpenSearch),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = "搜索",
+                        tint = MaterialTheme.colorScheme.onSurface,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
             }
         }
     }
@@ -941,13 +969,13 @@ private fun HeaderSearchField(
         }
     }
 
-    // 开合动画：展开用减速曲线，收起稍快一点；两者都只改宽度与透明度
+    // 开合动画：展开用减速曲线，收起时宽度加速收回、透明度先淡出，收得干净不生硬
     LaunchedEffect(open) {
         if (open) {
             progress.animateTo(1f, tween(durationMillis = 260, easing = FastOutSlowInEasing))
         } else {
             focusManager.clearFocus()
-            progress.animateTo(0f, tween(durationMillis = 170, easing = FastOutSlowInEasing))
+            progress.animateTo(0f, tween(durationMillis = 190, easing = FastOutLinearInEasing))
         }
     }
 
@@ -995,7 +1023,7 @@ private fun HeaderSearchField(
                 .width(full * progress.value)
                 .height(42.dp)
                 .clipToBounds()
-                .alpha(0.35f + 0.65f * progress.value)
+                .alpha(progress.value)
         ) {
             Surface(
                 shape = RoundedCornerShape(15.dp),
