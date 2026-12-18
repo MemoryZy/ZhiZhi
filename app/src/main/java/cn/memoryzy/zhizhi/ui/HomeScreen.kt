@@ -87,6 +87,8 @@ import androidx.compose.material3.SnackbarHost
 import androidx.compose.material3.SnackbarHostState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.material3.rememberDrawerState
@@ -565,7 +567,7 @@ private fun HideDialog(item: AppItem, onConfirm: () -> Unit, onDismiss: () -> Un
             color = MaterialTheme.colorScheme.surface,
             modifier = Modifier
                 .fillMaxWidth()
-                .padding(horizontal = 34.dp)
+                .padding(horizontal = 54.dp)
         ) {
             Column {
                 Row(
@@ -620,23 +622,28 @@ private fun HideDialog(item: AppItem, onConfirm: () -> Unit, onDismiss: () -> Un
                     )
                     Spacer(Modifier.height(14.dp))
                     HideBullet(item.displayLabel)
-                    Spacer(Modifier.height(10.dp))
-                    HideBullet(item.packageName)
                 }
 
                 Row(
                     Modifier
                         .fillMaxWidth()
-                        .padding(end = 14.dp, top = 8.dp, bottom = 8.dp),
+                        .padding(end = 20.dp, top = 14.dp, bottom = 18.dp),
                     horizontalArrangement = Arrangement.End,
                     verticalAlignment = Alignment.CenterVertically
                 ) {
-                    TextButton(onClick = onConfirm) {
+                    Button(
+                        onClick = onConfirm,
+                        shape = RoundedCornerShape(percent = 50),
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.primary,
+                            contentColor = MaterialTheme.colorScheme.onPrimary
+                        ),
+                        contentPadding = PaddingValues(horizontal = 22.dp, vertical = 8.dp)
+                    ) {
                         Text(
                             "隐藏",
-                            fontSize = 15.sp,
-                            fontWeight = FontWeight.Medium,
-                            color = MaterialTheme.colorScheme.primary
+                            fontSize = 13.5.sp,
+                            fontWeight = FontWeight.Medium
                         )
                     }
                 }

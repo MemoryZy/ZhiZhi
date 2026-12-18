@@ -1,6 +1,7 @@
 package cn.memoryzy.zhizhi.ui
 
 import android.app.Application
+import android.content.Context
 import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -117,6 +118,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     val state: StateFlow<UiState> = _state.asStateFlow()
 
     init {
+        resetAliases()
         primeFrozen()
         refresh()
         pollTasks()
@@ -126,6 +128,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val deadline = System.currentTimeMillis() + 10_000
             while (state.value.refreshing != null && System.currentTimeMillis() < deadline) delay(150)
             auditOnOpen()
+        }
+    }
+
+    private fun resetAliases() {
+        runCatching {
+            val prefs = getApplication<Application>()
+                .getSharedPreferences("zhizhi_alias", Context.MODE_PRIVATE)
+            if (prefs.getBoolean("alias_reset_v1", false)) return
+            AliasStore(getApplication()).clear()
+            prefs.edit().putBoolean("alias_reset_v1", true).apply()
         }
     }
 
