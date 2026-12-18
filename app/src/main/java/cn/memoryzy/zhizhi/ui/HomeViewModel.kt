@@ -87,7 +87,9 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 // 关闭「显示系统应用」时系统应用整体退出；已冻结的仍留着，否则没地方解冻
                 val matchSystem = showSystem || !item.isSystem || item.key in frozenKeys
                 matchFilter && matchQuery && matchWhitelist && matchSystem
-            }
+            }.sortedWith(
+                compareBy({ it.displayLabel.lowercase() }, { it.packageName }, { it.userId })
+            )
         }
 
         /** 与冻结页口径一致：只统计本应用冻结过的 */
