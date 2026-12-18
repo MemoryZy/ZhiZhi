@@ -119,6 +119,9 @@ object AppScanner {
             // 唯一的例外是「已经处于禁用状态」的系统应用：那可能是被本应用冻住的，
             // 必须留在列表里，否则就没有入口把它解冻回来。
             if (!includeSystem && isSystem && enabled) return@forEach
+            // 系统应用里有大量没有桌面图标的内部组件（com.oplus.nas.* 之类），
+            // 打开「显示系统应用」时也只列出能启动的，已禁用的仍保留以便解冻
+            if (includeSystem && isSystem && enabled && !hasLauncher) return@forEach
             items.add(
                 AppItem(
                     packageName = pkg,
@@ -145,6 +148,8 @@ object AppScanner {
                 val enabled = enabledPackages.contains(pkg)
                 // 分身同理：系统应用分身出来的副本（例如 Google Play 服务分身）默认也不展示
                 if (!includeSystem && isSystem && enabled) return@forEach
+                // 无桌面图标的系统组件同样不展示，已禁用的保留以便解冻
+                if (includeSystem && isSystem && enabled && !hasLauncher) return@forEach
                 items.add(
                     AppItem(
                         packageName = pkg,
