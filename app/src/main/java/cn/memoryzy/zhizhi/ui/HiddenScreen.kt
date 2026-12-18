@@ -41,6 +41,7 @@ import cn.memoryzy.zhizhi.core.AppItem
 fun HiddenScreen(
     apps: List<AppItem>,
     onUnhide: (AppItem) -> Unit,
+    onOpen: (AppItem) -> Unit,
     onBack: () -> Unit
 ) {
     Column(
@@ -103,7 +104,7 @@ fun HiddenScreen(
                 verticalArrangement = Arrangement.spacedBy(0.dp)
             ) {
                 items(apps, key = { it.key }) { item ->
-                    HiddenRow(item = item, onUnhide = { onUnhide(item) })
+                    HiddenRow(item = item, onUnhide = { onUnhide(item) }, onOpen = { onOpen(item) })
                 }
             }
         }
@@ -111,7 +112,7 @@ fun HiddenScreen(
 }
 
 @Composable
-private fun HiddenRow(item: AppItem, onUnhide: () -> Unit) {
+private fun HiddenRow(item: AppItem, onUnhide: () -> Unit, onOpen: () -> Unit) {
     Surface(
         shape = RoundedCornerShape(20.dp),
         color = MaterialTheme.colorScheme.surface,
@@ -121,7 +122,9 @@ private fun HiddenRow(item: AppItem, onUnhide: () -> Unit) {
             .padding(vertical = 6.dp)
     ) {
         Row(
-            Modifier.padding(start = 15.dp, end = 8.dp, top = 13.dp, bottom = 13.dp),
+            Modifier
+                .clickable(onClick = onOpen)
+                .padding(start = 15.dp, end = 8.dp, top = 13.dp, bottom = 13.dp),
             verticalAlignment = Alignment.CenterVertically
         ) {
             AppIcon(item, size = 46, dim = true)

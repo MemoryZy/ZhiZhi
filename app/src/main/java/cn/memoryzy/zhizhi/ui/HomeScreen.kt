@@ -475,6 +475,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     HiddenScreen(
                         apps = state.hiddenApps,
                         onUnhide = viewModel::unhideApp,
+                        onOpen = { sheetItem = it },
                         onBack = { hiddenOpen = false }
                     )
                 }
