@@ -24,6 +24,7 @@ import cn.memoryzy.zhizhi.core.AliasStore
 import cn.memoryzy.zhizhi.core.FreezePrefs
 import cn.memoryzy.zhizhi.core.Freezer
 import cn.memoryzy.zhizhi.core.FrozenStore
+import cn.memoryzy.zhizhi.core.HiddenStore
 import cn.memoryzy.zhizhi.core.MonitorStore
 import cn.memoryzy.zhizhi.core.MonitorTask
 import cn.memoryzy.zhizhi.core.ProcessWatcher
@@ -92,7 +93,7 @@ class ReFreezeService : Service() {
         frozenStore = FrozenStore(this)
         ensureChannels(this)
         registerScreenReceiver()
-        startAsForeground(store.all().size)
+        startAsForeground(visibleTaskCount())
         // 服务被系统重启时屏幕可能已经是黑的，收不到 SCREEN_OFF，这里补一次
         if (getSystemService(PowerManager::class.java)?.isInteractive == false && store.all().isNotEmpty()) {
             screenOffAt = SystemClock.elapsedRealtime()
@@ -117,7 +118,7 @@ class ReFreezeService : Service() {
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        startAsForeground(store.all().size)
+        startAsForeground(visibleTaskCount())
         if (loopJob?.isActive != true) startLoop()
         return START_STICKY
     }
@@ -130,6 +131,12 @@ class ReFreezeService : Service() {
         runCatching { unregisterReceiver(screenReceiver) }
         super.onDestroy()
     }
+
+    /** 通知栏只统计未隐藏的临时解冻应用，隐藏应用的动态不对外显示 */
+    private fun visibleTaskCount(): Int = runCatching {
+        val hidden = HiddenStore(this).all()
+        store.all().count { it.key !in hidden }
+    }.getOrDefault(0)
 
     private fun startAsForeground(count: Int) {
         runCatching {
@@ -230,7 +237,7 @@ class ReFreezeService : Service() {
                     if (freezeAllForScreenOff(tasks)) changed = true
                 }
 
-                val count = store.all().size
+                val count = visibleTaskCount()
                 if (changed || count != shownCount) {
                     shownCount = count
                     startAsForeground(count)
@@ -409,6 +416,10 @@ class ReFreezeService : Service() {
             reason: String? = null,
             silent: Boolean = false
         ) {
+            // 已隐藏的应用不打扰：回冻结果不进入通知栏，只在应用内隐藏列表体现
+            val hidden = runCatching { HiddenStore(context).all().contains(task.key) }
+                .getOrDefault(false)
+            if (hidden) return
             val name = displayNameOf(context, task)
             val detail = reason?.let { "（$it）" } ?: ""
             val text = when {
