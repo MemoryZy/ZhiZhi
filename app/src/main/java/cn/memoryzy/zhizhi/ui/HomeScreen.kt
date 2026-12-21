@@ -176,9 +176,10 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     // 白名单独立成页：侧边栏点进来，返回回到主页
     var whitelistOpen by rememberSaveable { mutableStateOf(false) }
     var hiddenOpen by rememberSaveable { mutableStateOf(false) }
+    var schemeOpen by rememberSaveable { mutableStateOf(false) }
     var hideCandidate by remember { mutableStateOf<AppItem?>(null) }
     // 覆盖页统一口径：诊断与白名单任一页面打开时，主页交互全部让位
-    val pageOpen = diagOpen || whitelistOpen || hiddenOpen
+    val pageOpen = diagOpen || whitelistOpen || hiddenOpen || schemeOpen
     // 搜索是标题行的临时状态：点右侧放大镜铺开，返回或失焦后收起
     var searchOpen by rememberSaveable { mutableStateOf(false) }
 
@@ -229,6 +230,7 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
     BackHandler(enabled = diagOpen) { diagOpen = false }
     BackHandler(enabled = whitelistOpen) { whitelistOpen = false }
     BackHandler(enabled = hiddenOpen) { hiddenOpen = false }
+    BackHandler(enabled = schemeOpen) { schemeOpen = false }
     // 搜索框铺开时，返回键先收起搜索，不直接退出应用
     BackHandler(enabled = searchOpen && !pageOpen && !drawerState.isOpen) {
         searchOpen = false
@@ -264,6 +266,10 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                     onOpenDiagnostics = {
                         scope.launch { drawerState.close() }
                         diagOpen = true
+                    },
+                    onOpenScheme = {
+                        scope.launch { drawerState.close() }
+                        schemeOpen = true
                     },
                     // 导入备份后刷新列表，自检会把导入的记录落实成真正的冻结
                     onDataChanged = {
@@ -491,6 +497,28 @@ fun HomeScreen(viewModel: HomeViewModel = viewModel()) {
                         onOpen = { sheetItem = it },
                         onBack = { hiddenOpen = false }
                     )
+                }
+            }
+
+            // 接口调用同样是独立页面：与诊断页同一套推入动效
+            AnimatedVisibility(
+                visible = schemeOpen,
+                enter = slideInHorizontally(
+                    animationSpec = tween(300, easing = FastOutSlowInEasing),
+                    initialOffsetX = { it }
+                ) + fadeIn(animationSpec = tween(180)),
+                exit = slideOutHorizontally(
+                    animationSpec = tween(260, easing = FastOutSlowInEasing),
+                    targetOffsetX = { it }
+                ) + fadeOut(animationSpec = tween(160))
+            ) {
+                Surface(
+                    color = MaterialTheme.colorScheme.background,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .pointerInput(Unit) { detectTapGestures { } }
+                ) {
+                    SchemeScreen(onBack = { schemeOpen = false })
                 }
             }
         }

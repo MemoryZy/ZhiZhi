@@ -1,10 +1,10 @@
 package cn.memoryzy.zhizhi.ui
 
 import android.app.Application
-import android.provider.Settings
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import cn.memoryzy.zhizhi.core.AppCache
+import cn.memoryzy.zhizhi.core.AppGuard
 import cn.memoryzy.zhizhi.core.AppItem
 import cn.memoryzy.zhizhi.core.AppLauncher
 import cn.memoryzy.zhizhi.core.AppAlias
@@ -558,16 +558,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     }
 
     /** 系统关键应用不允许冻结，避免把桌面、输入法冻结后无法操作 */
-    private fun isProtected(packageName: String): Boolean {
-        val app = getApplication<Application>()
-        if (packageName == app.packageName) return true
-        if (packageName == "com.android.systemui") return true
-        val defaultIme = runCatching {
-            Settings.Secure.getString(app.contentResolver, Settings.Secure.DEFAULT_INPUT_METHOD)
-                ?.substringBefore("/")
-        }.getOrNull()
-        return !defaultIme.isNullOrBlank() && packageName == defaultIme
-    }
+    private fun isProtected(packageName: String): Boolean =
+        AppGuard.isProtected(getApplication(), packageName)
 
     fun freezeTask(task: MonitorTask) {
         if (task.packageName in _state.value.whitelist) {

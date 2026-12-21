@@ -110,6 +110,7 @@ fun DrawerPanel(
     onToggleShowSystem: (Boolean) -> Unit,
     onOpenWhitelist: () -> Unit,
     onOpenDiagnostics: () -> Unit,
+    onOpenScheme: () -> Unit,
     onDataChanged: () -> Unit = {}
 ) {
     val context = LocalContext.current
@@ -396,6 +397,12 @@ fun DrawerPanel(
             title = "诊断程序",
             trailing = { TrailingArrow() },
             onClick = onOpenDiagnostics
+        )
+        DrawerRow(
+            iconPainter = painterResource(R.drawable.ic_scheme),
+            title = "接口调用",
+            trailing = { TrailingArrow() },
+            onClick = onOpenScheme
         )
         DrawerRow(
             iconVector = Icons.Rounded.Info,
