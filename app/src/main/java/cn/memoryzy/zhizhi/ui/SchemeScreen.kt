@@ -50,27 +50,27 @@ private val DOCS = listOf(
     SchemeDoc(
         title = "冻结应用",
         url = "zhizhi://freeze?package=com.example.app&user=0",
-        desc = "冻结指定用户下的应用。"
+        desc = "冻结该应用。"
     ),
     SchemeDoc(
         title = "解冻应用",
         url = "zhizhi://unfreeze?package=com.example.app&user=0",
-        desc = "解除冻结，恢复可用。"
+        desc = "解除冻结。"
     ),
     SchemeDoc(
         title = "启动应用",
         url = "zhizhi://open?package=com.example.app&user=0",
-        desc = "临时解冻并启动，关闭后自动回冻。"
+        desc = "临时解冻后启动，关闭即回冻。"
     ),
     SchemeDoc(
         title = "加入白名单",
         url = "zhizhi://whitelist-add?package=com.example.app",
-        desc = "加入白名单并解除已有冻结，此后不再被冻结。"
+        desc = "加入白名单，并解除已有冻结。"
     ),
     SchemeDoc(
         title = "移出白名单",
         url = "zhizhi://whitelist-remove?package=com.example.app",
-        desc = "移出白名单，此后可再次冻结。"
+        desc = "移出白名单。"
     )
 )
 
@@ -132,7 +132,7 @@ fun SchemeScreen(onBack: () -> Unit) {
         ) {
             Spacer(Modifier.height(10.dp))
             Text(
-                "其他应用以 VIEW Intent 打开下列链接即可调用，知止需已获得 Shizuku 授权。",
+                "以 VIEW Intent 打开下列链接即可调用，需已授权 Shizuku。",
                 fontSize = 12.5.sp,
                 lineHeight = 20.sp,
                 color = MaterialTheme.colorScheme.onSurfaceVariant,
@@ -163,7 +163,7 @@ fun SchemeScreen(onBack: () -> Unit) {
             ) {
                 Column(Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     ParamRow("package", "必填", "目标应用包名")
-                    ParamRow("user", "选填", "设备用户 ID，默认 0")
+                    ParamRow("user", "选填", "用户 ID，默认 0")
                 }
             }
 
