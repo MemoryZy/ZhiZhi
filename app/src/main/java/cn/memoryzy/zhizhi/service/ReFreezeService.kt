@@ -219,10 +219,12 @@ class ReFreezeService : Service() {
                     }
                 }
 
-                // 守护进程万一没起来，服务自己兜一层：只处理「连续两轮都确认进程已结束」的任务
+                // 守护进程万一没起来，或者任务搁了太久还没被处理，服务自己兜一层：
+                // 只处理「连续两轮都确认进程已结束」的任务
                 if (!changed && SystemClock.elapsedRealtime() - lastFallbackAt > 4_000L) {
                     lastFallbackAt = SystemClock.elapsedRealtime()
-                    if (!ShellDaemon.isRunning() && freezeDeadTasks(tasks)) changed = true
+                    val stale = tasks.any { it.protectUntil + STALE_TASK_MS < System.currentTimeMillis() }
+                    if ((stale || !ShellDaemon.isRunning()) && freezeDeadTasks(tasks)) changed = true
                 }
 
                 // 卡片已划掉但进程还挂着（缓存进程）：守护脚本可能被 ROM 掐掉或卡住，
@@ -390,6 +392,8 @@ class ReFreezeService : Service() {
         private const val CHANNEL_RESULT = "zn_result"
         /** 同一条任务连续冻结失败这么多次才放弃 */
         private const val MAX_FREEZE_TRIES = 5
+        /** 任务搁这么久还没被处理，就当守护脚本没跟上，改由服务兜底 */
+        private const val STALE_TASK_MS = 120_000L
 
         internal fun buildProgressNotification(context: Context, count: Int): Notification {
             val text = if (count > 0) {

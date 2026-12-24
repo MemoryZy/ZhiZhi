@@ -11,6 +11,9 @@ import android.content.Context
  */
 object FrozenAudit {
 
+    /** 守护任务超过这个时长还没被处理，就视为失效，不再阻止自检补冻 */
+    private const val STALE_TASK_MS = 120_000L
+
     fun audit(context: Context): List<FrozenRecord> {
         if (!ShizukuState.ready()) ShizukuState.refresh()
         if (!ShizukuState.ready()) return emptyList()
@@ -18,8 +21,27 @@ object FrozenAudit {
         val records = FrozenStore(context).all()
         if (records.isEmpty()) return emptyList()
 
-        // 正在临时解冻（守护任务还挂着）的应用不参与自检，否则一回到知止就被冻掉
-        val guardedKeys = MonitorStore(context).all().map { it.key }.toSet()
+        // 正在临时解冻（守护任务还挂着）的应用不参与自检，否则一回到知止就被冻掉。
+        // 但任务放了很久还没被处理，说明守护脚本和闹钟都没能跑到：
+        // 这时任务已经过期，留着它会一直挡住自检，应用就永远停在解冻状态。
+        val monitor = MonitorStore(context)
+        val tasks = monitor.all()
+        val now = System.currentTimeMillis()
+        var snapshot: ProcessWatcher.Snapshot? = null
+        val guardedKeys = HashSet<String>()
+        tasks.forEach { task ->
+            if (task.protectUntil + STALE_TASK_MS >= now) {
+                guardedKeys += task.key
+                return@forEach
+            }
+            val current = snapshot ?: ProcessWatcher.snapshot().also { snapshot = it }
+            // 进程还在跑的仍算「正在用」，等它真正退出；取不到进程状态时一律不动
+            if (!current.valid || current.isRunning(task.packageName, task.userId)) {
+                guardedKeys += task.key
+            } else {
+                monitor.remove(task.packageName, task.userId)
+            }
+        }
 
         // 白名单里的应用永远不该被补冻，哪怕历史记录里还留着它
         val whitelist = WhitelistStore(context).packages()
@@ -30,7 +52,6 @@ object FrozenAudit {
             disabledByUser[userId] = disabledPackages(userId)
         }
 
-        var snapshot: ProcessWatcher.Snapshot? = null
         val refrozen = mutableListOf<FrozenRecord>()
 
         records.forEach { record ->

@@ -1,10 +1,11 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v10
+# 知止 后台回冻守护 v11
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
 # v9：脚本自己轮询屏幕状态并计时
 # v10：去掉 uid 缺失就不动手的限制，卡片消失即回冻；补心跳与判定日志，熄屏标记只在熄屏时生效
+# v11：设备休眠期间跑不动时，亮屏后补做熄屏到点的那次全冻
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -165,6 +166,8 @@ TICK=0
 SCR_AT=""
 # on / off / ?（取不到状态时保持上一次的判断）
 SCR_STATE="?"
+# 亮屏时补做「熄屏已经超时」的那一次全冻
+CATCHUP=0
 _lastNote=0
 _lastBeat=0
 
@@ -177,12 +180,25 @@ while [ -f $D/enable ]; do
   NOW=$(date +%s)
   : > $D/next
 
+  # 熄屏秒数先读出来：屏幕状态判断与到点计算都要用
+  _secs=$(cat $S 2>/dev/null)
+  case "$_secs" in
+    ''|*[!0-9]*) _secs=0 ;;
+  esac
+
   # 每三轮回查一次屏幕状态：dumpsys power 较重，不必每轮都跑
   TICK=$((TICK + 1))
   if [ $((TICK % 3)) -eq 1 ]; then
     _wake=$(dumpsys_to power | grep -m1 -o 'mWakefulness=[A-Za-z]*' | sed 's/.*=//')
     case "$_wake" in
       Awake|Dreaming)
+        if [ "$SCR_STATE" = "off" ] && [ -n "$SCR_AT" ] && [ "$_secs" -gt 0 ]; then
+          # 设备休眠时脚本跑不动，熄屏时长可能已经越过设定值：
+          # 亮屏这一刻先补一次全冻，再清掉熄屏标记，否则这一晚会白等
+          if [ $((NOW - SCR_AT)) -ge "$_secs" ]; then
+            CATCHUP=1
+          fi
+        fi
         if [ "$SCR_STATE" != "on" ]; then
           echo "$(date +%H:%M:%S) screen on" >> $L
         fi
@@ -203,11 +219,6 @@ while [ -f $D/enable ]; do
         ;;
     esac
   fi
-
-  _secs=$(cat $S 2>/dev/null)
-  case "$_secs" in
-    ''|*[!0-9]*) _secs=0 ;;
-  esac
 
   # 心跳：诊断页能看到守护是否还活着、当前判断成什么状态
   if [ $((NOW - _lastBeat)) -ge 30 ]; then
@@ -230,8 +241,17 @@ while [ -f $D/enable ]; do
     fi
   fi
 
+  # 亮屏补做：熄屏期间脚本没跑上，到点判断已经过期，这里直接按「已到点」处理
+  if [ "$CATCHUP" -eq 1 ]; then
+    DUE=$NOW
+  fi
+
   # 熄屏满设定时间：不看进程、不看卡片，任务全部冻掉
   if [ "$DUE" -gt 0 ] && [ "$NOW" -ge "$DUE" ]; then
+    if [ "$CATCHUP" -eq 1 ]; then
+      echo "$(date +%H:%M:%S) catch-up freeze (screen on after due)" >> $L
+      CATCHUP=0
+    fi
     while IFS='|' read -r PKG USER UID PROT KEEP; do
       if [ -z "$PKG" ] || [ -z "$USER" ]; then
         continue
