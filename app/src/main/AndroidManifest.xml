@@ -46,6 +46,14 @@
             android:theme="@style/Theme.Zhizhi.Transparent" />
 
         <activity
+            android:name=".ScreenOffTriggerActivity"
+            android:excludeFromRecents="true"
+            android:exported="true"
+            android:noHistory="true"
+            android:taskAffinity=""
+            android:theme="@style/Theme.Zhizhi.Transparent" />
+
+        <activity
             android:name=".SchemeActivity"
             android:excludeFromRecents="true"
             android:exported="true"
