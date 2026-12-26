@@ -12,6 +12,7 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.app.ActivityCompat
 import cn.memoryzy.zhizhi.core.MonitorStore
+import cn.memoryzy.zhizhi.core.RecentsHide
 import cn.memoryzy.zhizhi.core.ShellDaemon
 import cn.memoryzy.zhizhi.core.ShizukuState
 import cn.memoryzy.zhizhi.service.ReFreezeService
@@ -67,6 +68,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         ShizukuState.refresh()
+        RecentsHide.apply(this)
         ensureGuardAlive()
         // 异步自检冻结状态：有「没冻住且进程已停」的就补冻
         homeViewModel.auditOnOpen()

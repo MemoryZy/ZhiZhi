@@ -1,0 +1,19 @@
+<?xml version="1.0" encoding="utf-8"?>
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+    android:width="24dp"
+    android:height="24dp"
+    android:viewportWidth="24"
+    android:viewportHeight="24">
+    <!-- 任务卡片 + 斜划：后台隐藏 -->
+    <path
+        android:pathData="M5.6,6.6 L18.4,6.6 A2.4,2.4 0,0 1,20.8 9 L20.8,15 A2.4,2.4 0,0 1,18.4 17.4 L5.6,17.4 A2.4,2.4 0,0 1,3.2 15 L3.2,9 A2.4,2.4 0,0 1,5.6 6.6 Z"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.6"
+        android:fillColor="#00000000"
+        android:strokeLineCap="round" />
+    <path
+        android:pathData="M4.6,19.2 L19.4,4.8"
+        android:strokeColor="#FF000000"
+        android:strokeWidth="1.6"
+        android:strokeLineCap="round" />
+</vector>

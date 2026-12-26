@@ -91,6 +91,7 @@ import cn.memoryzy.zhizhi.core.Backup
 import cn.memoryzy.zhizhi.core.FreezePrefs
 import cn.memoryzy.zhizhi.core.FrozenAudit
 import cn.memoryzy.zhizhi.core.Poem
+import cn.memoryzy.zhizhi.core.RecentsHide
 import cn.memoryzy.zhizhi.ui.theme.AllThemePacks
 import cn.memoryzy.zhizhi.ui.theme.ThemePrefs
 import cn.memoryzy.zhizhi.ui.theme.TitleFont
@@ -124,6 +125,7 @@ fun DrawerPanel(
     var showScreenOffDialog by remember { mutableStateOf(false) }
     var showBackupDialog by remember { mutableStateOf(false) }
     var screenOffEnabled by remember { mutableStateOf(FreezePrefs.screenOffEnabled(context)) }
+    var backgroundHidden by remember { mutableStateOf(FreezePrefs.backgroundHidden(context)) }
     var screenOffMinutes by remember { mutableStateOf(FreezePrefs.screenOffInMinutes(context)) }
     // 分钟和秒各记一份：来回切单位时，各自填过的数字都还在
     var minuteValue by remember { mutableStateOf(FreezePrefs.minutesValue(context)) }
@@ -354,6 +356,31 @@ fun DrawerPanel(
                 }
             },
             onClick = { showScreenOffDialog = true }
+        )
+        // 后台隐藏：行尾只留开关，点行内任意处都能切换
+        DrawerRow(
+            iconPainter = painterResource(R.drawable.ic_hidden),
+            title = "后台隐藏",
+            trailing = {
+                Box(Modifier.height(24.dp).width(40.dp), contentAlignment = Alignment.Center) {
+                    Switch(
+                        checked = backgroundHidden,
+                        onCheckedChange = {
+                            backgroundHidden = it
+                            FreezePrefs.setBackgroundHidden(context, it)
+                            RecentsHide.apply(context)
+                        },
+                        colors = zhizhiSwitchColors(),
+                        modifier = Modifier.scale(0.72f)
+                    )
+                }
+            },
+            onClick = {
+                val next = !backgroundHidden
+                backgroundHidden = next
+                FreezePrefs.setBackgroundHidden(context, next)
+                RecentsHide.apply(context)
+            }
         )
         // 行尾只留开关，点行内任意处都能切换
         DrawerRow(

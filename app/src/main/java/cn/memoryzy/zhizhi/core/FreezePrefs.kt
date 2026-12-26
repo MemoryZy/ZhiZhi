@@ -20,6 +20,7 @@ object FreezePrefs {
     private const val KEY_UNIT_MINUTES = "screen_off_unit_minutes"
     private const val KEY_SHOW_WHITELIST = "show_whitelist_apps"
     private const val KEY_SHOW_SYSTEM = "show_system_apps"
+    private const val KEY_BACKGROUND_HIDDEN = "background_hidden"
 
     const val MIN_SECONDS = 5
 
@@ -107,6 +108,14 @@ object FreezePrefs {
 
     fun setShowSystem(context: Context, show: Boolean) {
         prefs(context).edit().putBoolean(KEY_SHOW_SYSTEM, show).apply()
+    }
+
+    /** 知止自身是否从最近任务列表隐藏；默认显示，便于直接切回 */
+    fun backgroundHidden(context: Context): Boolean =
+        prefs(context).getBoolean(KEY_BACKGROUND_HIDDEN, false)
+
+    fun setBackgroundHidden(context: Context, hidden: Boolean) {
+        prefs(context).edit().putBoolean(KEY_BACKGROUND_HIDDEN, hidden).apply()
     }
 
     private fun prefs(context: Context) = context.applicationContext
