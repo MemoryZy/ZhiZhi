@@ -34,6 +34,15 @@ object ShellDaemon {
             context.resources.openRawResource(R.raw.guard).use { it.readBytes() }.decodeToString()
         }.getOrNull() ?: return false
 
+        // 脚本没变就别动正在跑的守护：知止每次起进程都重装一遍的话，
+        // 中途被杀就会留下「旧守护已停、新守护没起来」的空档，待回冻的任务整夜没人管
+        val remote = ShizukuShell.exec("cat $SCRIPT 2>/dev/null").out
+        if (remote.trim() == script.trim()) {
+            ShizukuShell.exec("chmod 755 $SCRIPT 2>/dev/null; true")
+            installed = true
+            return true
+        }
+
         ShizukuShell.exec("mkdir -p $DIR 2>/dev/null")
         // 旧守护进程可能还在执行旧脚本（例如分身把 userId 当 uid 用），先停掉再换新的
         ShizukuShell.exec(

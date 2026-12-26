@@ -1,11 +1,12 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v11
+# 知止 后台回冻守护 v12
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
 # v9：脚本自己轮询屏幕状态并计时
 # v10：去掉 uid 缺失就不动手的限制，卡片消失即回冻；补心跳与判定日志，熄屏标记只在熄屏时生效
 # v11：设备休眠期间跑不动时，亮屏后补做熄屏到点的那次全冻
+# v12：进程已结束时不再被残留的最近任务卡片挡住回冻
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -276,6 +277,17 @@ while [ -f $D/enable ]; do
       continue
     fi
 
+    # 进程已经不在就先冻：最近任务里还留着卡片（点 Home 退出、卡片没划掉）不代表应用在用，
+    # 拿卡片当唯一的保留理由会让任务一直挂着，一晚上都冻不回去
+    if ! running "$PKG" "$UID" "$USER"; then
+      sleep 1
+      if ! running "$PKG" "$UID" "$USER"; then
+        echo "$(date +%H:%M:%S) freeze $PKG user=$USER (process gone)" >> $L
+        freeze_user "$PKG" "$USER" "$KEEP"
+        continue
+      fi
+    fi
+
     # 前台一律不动
     if ontop "$PKG"; then
       note "keep-ontop $PKG"
@@ -304,21 +316,9 @@ while [ -f $D/enable ]; do
       continue
     fi
 
-    # 取不到最近任务：只按进程是否还活着判断，活着就不动
-    if running "$PKG" "$UID" "$USER"; then
-      note "keep-unknown-card $PKG"
-      echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
-      continue
-    fi
-
-    sleep 1
-    if running "$PKG" "$UID" "$USER"; then
-      echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
-      continue
-    fi
-
-    echo "$(date +%H:%M:%S) freeze $PKG user=$USER (process gone)" >> $L
-    freeze_user "$PKG" "$USER" "$KEEP"
+    # 取不到最近任务、进程也还活着：当作在用，不动
+    note "keep-unknown-card $PKG"
+    echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
   done < "$T"
 
   # 日志别无限长
