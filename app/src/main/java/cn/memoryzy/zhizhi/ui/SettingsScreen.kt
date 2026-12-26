@@ -320,7 +320,7 @@ fun DrawerPanel(
 
         DrawerRow(
             iconPainter = painterResource(R.drawable.ic_screen),
-            title = "熄屏回冻",
+            title = "息屏回冻",
             trailing = {
                 // 开启时才显示时间徽标；关闭时整块不出现，免得「关闭」被读成「不可用」
                 if (screenOffEnabled) {
@@ -526,7 +526,7 @@ fun DrawerPanel(
 
     if (showScreenOffDialog) {
         OptionDialog(
-            title = "熄屏回冻",
+            title = "息屏回冻",
             iconPainter = painterResource(R.drawable.ic_screen),
             onDismiss = { showScreenOffDialog = false }
         ) {
@@ -610,9 +610,9 @@ fun DrawerPanel(
                 }
                 Text(
                     if (screenOffMinutes)
-                        "${FreezePrefs.MIN_MINUTES} - ${FreezePrefs.MAX_MINUTES} 分钟，熄屏超过该时长即强制回冻"
+                        "${FreezePrefs.MIN_MINUTES} - ${FreezePrefs.MAX_MINUTES} 分钟，息屏超过该时长即强制回冻"
                     else
-                        "${FreezePrefs.MIN_SECONDS} - ${FreezePrefs.MAX_SECONDS} 秒，熄屏超过该时长即强制回冻",
+                        "${FreezePrefs.MIN_SECONDS} - ${FreezePrefs.MAX_SECONDS} 秒，息屏超过该时长即强制回冻",
                     fontSize = 12.5.sp,
                     color = MaterialTheme.colorScheme.onSurfaceVariant,
                     modifier = Modifier

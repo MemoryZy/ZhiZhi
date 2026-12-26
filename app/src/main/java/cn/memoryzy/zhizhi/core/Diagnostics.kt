@@ -11,6 +11,14 @@ import java.util.Locale
  */
 object Diagnostics {
 
+    private const val SOFF = "/data/local/tmp/zhizhi/soff"
+    private const val SOFF_SECONDS = "/data/local/tmp/zhizhi/soffsec"
+    private const val SOFF_LOG = "/data/local/tmp/zhizhi/soff.log"
+
+    private fun at(epochSeconds: Long): String =
+        SimpleDateFormat("MM-dd HH:mm:ss", Locale.US).format(Date(epochSeconds * 1000))
+
+
     fun collect(context: Context): String {
         if (!ShizukuState.ready()) ShizukuState.refresh()
         val sb = StringBuilder()
@@ -49,6 +57,22 @@ object Diagnostics {
         sb.appendLine("  tasksFile=")
         ShizukuShell.exec("cat /data/local/tmp/zhizhi/tasks 2>/dev/null").out
             .lines().filter { it.isNotBlank() }.forEach { sb.appendLine("    $it") }
+
+        sb.appendLine()
+        sb.appendLine("[息屏回冻]")
+        val power = context.getSystemService(android.os.PowerManager::class.java)
+        sb.appendLine("  enabled=" + FreezePrefs.screenOffEnabled(context) +
+            " seconds=" + FreezePrefs.screenOffSeconds(context) +
+            " screenOn=" + (power?.isInteractive ?: true))
+        val soff = ShizukuShell.exec("cat $SOFF 2>/dev/null").out.trim()
+        val soffAt = soff.toLongOrNull()
+        sb.appendLine("  soff=" + soff + (soffAt?.let { " (" + at(it) + ")" } ?: ""))
+        sb.appendLine("  soffsec=" + ShizukuShell.exec("cat $SOFF_SECONDS 2>/dev/null").out.trim())
+
+        sb.appendLine()
+        sb.appendLine("[soff.log 末 30 行]")
+        ShizukuShell.exec("tail -n 30 $SOFF_LOG 2>/dev/null").out
+            .lines().filter { it.isNotBlank() }.forEach { sb.appendLine("  $it") }
 
         sb.appendLine()
         sb.appendLine("[guard.log 末 40 行]")

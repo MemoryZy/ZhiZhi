@@ -99,6 +99,8 @@ class ReFreezeService : Service() {
             screenOffAt = SystemClock.elapsedRealtime()
             ScreenOffScheduler.arm(this)
         }
+        // 还有守护任务就先挂上心跳闹钟：进程和守护脚本都被掐掉时，靠它把流程接回来
+        ScreenOffScheduler.armWatch(this)
         startLoop()
     }
 
@@ -373,13 +375,18 @@ class ReFreezeService : Service() {
      */
     private fun freezeAllForScreenOff(tasks: List<MonitorTask>): Boolean {
         if (tasks.isEmpty()) return false
-        // Shizuku 还没就绪就先别标记，下一轮还能再试
+        // Shizuku 还没就绪就先别动手，下一轮还能再试
         if (!ShizukuState.ready()) ShizukuState.refresh()
         if (!ShizukuState.ready()) return false
-        screenSwept = true
-        // 这里已经冻完了，闹钟和脚本兜底都不再需要
-        ScreenOffScheduler.cancel(this)
-        return ScreenOffFreezer.freezeAll(this)
+        val changed = ScreenOffFreezer.freezeAll(this)
+        // 全部冻干净了才撤闹钟：只冻掉一部分时留着，下一轮和重试闹钟继续补，
+        // 先撤后冻的话一次偶发失败就等于整夜不再尝试
+        if (!ScreenOffFreezer.hasPending(this)) {
+            screenSwept = true
+            ScreenOffScheduler.cancel(this)
+            ScreenOffScheduler.cancelWatch(this)
+        }
+        return changed
     }
 
     private fun notifyResult(task: MonitorTask, ok: Boolean, reason: String? = null, silent: Boolean = false) {

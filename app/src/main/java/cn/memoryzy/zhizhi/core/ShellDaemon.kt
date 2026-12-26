@@ -154,6 +154,18 @@ object ShellDaemon {
         ShizukuShell.exec("rm -f $SCREEN_OFF_DUE 2>/dev/null")
     }
 
+    /**
+     * 记一条息屏回冻的动作，写到守护目录下，诊断页能一起看到。
+     * 闹钟有没有arm、到点有没有跑、冻结成没成都靠它。
+     */
+    fun appendLog(line: String) {
+        if (!ShizukuState.ready()) return
+        val safe = line.replace("\"", "").replace("\n", " ")
+        runCatching {
+            ShizukuShell.exec("echo \"\$(date +%H:%M:%S) $safe\" >> $DIR/soff.log 2>/dev/null; true")
+        }
+    }
+
     @Synchronized
     private fun startDaemon(): Boolean {
         // 用 setsid 脱离会话，避免知止进程退出时被一起带走；

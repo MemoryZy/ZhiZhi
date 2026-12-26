@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v12
+# 知止 后台回冻守护 v13
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -7,6 +7,7 @@
 # v10：去掉 uid 缺失就不动手的限制，卡片消失即回冻；补心跳与判定日志，熄屏标记只在熄屏时生效
 # v11：设备休眠期间跑不动时，亮屏后补做熄屏到点的那次全冻
 # v12：进程已结束时不再被残留的最近任务卡片挡住回冻
+# v13：发现熄屏时把知止的前台服务叫起来，交给精确闹钟兜底
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -212,6 +213,9 @@ while [ -f $D/enable ]; do
         if [ -z "$SCR_AT" ]; then
           SCR_AT=$NOW
           echo "$(date +%H:%M:%S) screen off" >> $L
+          # 顺手把知止的前台服务叫起来：脚本自己可能被设备休眠挂住，
+          # 知止起来后会用精确闹钟再兜一层，两条路总有一条能冻上
+          am start-foreground-service -n cn.memoryzy.zhizhi/.service.ReFreezeService >/dev/null 2>&1 &
         fi
         SCR_STATE="off"
         ;;
