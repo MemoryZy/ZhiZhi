@@ -44,6 +44,7 @@ import cn.memoryzy.zhizhi.core.AppLauncher
 import cn.memoryzy.zhizhi.core.AppScanner
 import cn.memoryzy.zhizhi.core.Freezer
 import cn.memoryzy.zhizhi.core.FrozenStore
+import cn.memoryzy.zhizhi.core.LaunchProtect
 import cn.memoryzy.zhizhi.core.MonitorStore
 import cn.memoryzy.zhizhi.core.MonitorTask
 import cn.memoryzy.zhizhi.core.ShellDaemon
@@ -130,12 +131,17 @@ class ShortcutLaunchActivity : ComponentActivity() {
                         packageName = packageName,
                         userId = userId,
                         label = label ?: packageName,
-                        protectUntil = System.currentTimeMillis() + 8_000L
+                        // 先给宽保护：冷启动可能比这更慢，等进程真的起来再收紧
+                        protectUntil = System.currentTimeMillis() + LaunchProtect.INITIAL_MS
                     )
                 )
                 // 先把 shell 守护进程拉起来，再挂前台服务；这样即使知止立刻被划掉，守护仍在
                 ShellDaemon.sync(appContext, store.all())
                 ReFreezeService.start(appContext)
+                // 等目标应用起来再收紧保护，别拖住中转页
+                Thread { runCatching { LaunchProtect.watch(appContext, packageName, userId) } }
+                    .apply { isDaemon = true }
+                    .start()
                 true
             }
 

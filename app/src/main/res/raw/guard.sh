@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v13
+# 知止 后台回冻守护 v14
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -8,6 +8,7 @@
 # v11：设备休眠期间跑不动时，亮屏后补做熄屏到点的那次全冻
 # v12：进程已结束时不再被残留的最近任务卡片挡住回冻
 # v13：发现熄屏时把知止的前台服务叫起来，交给精确闹钟兜底
+# v14：前台判断提到进程判断之前，冻结前再确认一次，避免刚点开的应用被冻回去
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -97,6 +98,14 @@ freeze_user() {
   _pkg=$1
   _user=$2
   _keep=$3
+  _uid=$4
+
+  # 动手前最后确认一次：应用已经到前台就别冻，刚点开被冻回去就是这么来的
+  if ontop "$_pkg"; then
+    echo "$(date +%H:%M:%S) skip-ontop $_pkg user=$_user" >> $L
+    printf '%s|%s|%s|0|%s\n' "$_pkg" "$_user" "$_uid" "$_keep" >> $D/next
+    return 1
+  fi
 
   # 已经是禁用状态（另一路先冻了），直接当作成功
   if pm list packages -d --user $_user "$_pkg" 2>/dev/null | grep -q "package:$_pkg"; then
@@ -262,7 +271,7 @@ while [ -f $D/enable ]; do
         continue
       fi
       echo "$(date +%H:%M:%S) freeze $PKG user=$USER (screen off due)" >> $L
-      freeze_user "$PKG" "$USER" "$KEEP"
+      freeze_user "$PKG" "$USER" "$KEEP" "$UID"
     done < "$T"
     rm -f $D/soff
     mv -f $D/next $T 2>/dev/null
@@ -281,22 +290,24 @@ while [ -f $D/enable ]; do
       continue
     fi
 
-    # 进程已经不在就先冻：最近任务里还留着卡片（点 Home 退出、卡片没划掉）不代表应用在用，
-    # 拿卡片当唯一的保留理由会让任务一直挂着，一晚上都冻不回去
-    if ! running "$PKG" "$UID" "$USER"; then
-      sleep 1
-      if ! running "$PKG" "$UID" "$USER"; then
-        echo "$(date +%H:%M:%S) freeze $PKG user=$USER (process gone)" >> $L
-        freeze_user "$PKG" "$USER" "$KEEP"
-        continue
-      fi
-    fi
-
-    # 前台一律不动
+    # 前台一律不动：这一条必须放在进程判断之前。
+    # 刚点开应用时进程可能还没起来，卡片也还没生成，只有「顶层 Activity」是可信的，
+    # 先判进程就会把正在启动的应用当成已退出冻掉
     if ontop "$PKG"; then
       note "keep-ontop $PKG"
       echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
       continue
+    fi
+
+    # 进程已经不在就先冻：最近任务里还留着卡片（点 Home 退出、卡片没划掉）不代表应用在用，
+    # 拿卡片当唯一的保留理由会让任务一直挂着，一晚上都冻不回去
+    if ! running "$PKG" "$UID" "$USER"; then
+      sleep 1
+      if ! running "$PKG" "$UID" "$USER" && ! ontop "$PKG"; then
+        echo "$(date +%H:%M:%S) freeze $PKG user=$USER (process gone)" >> $L
+        freeze_user "$PKG" "$USER" "$KEEP" "$UID"
+        continue
+      fi
     fi
 
     _card=$(card_state "$PKG")
@@ -316,7 +327,7 @@ while [ -f $D/enable ]; do
         continue
       fi
       echo "$(date +%H:%M:%S) freeze $PKG user=$USER (card swiped)" >> $L
-      freeze_user "$PKG" "$USER" "$KEEP"
+      freeze_user "$PKG" "$USER" "$KEEP" "$UID"
       continue
     fi
 

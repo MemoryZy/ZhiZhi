@@ -56,6 +56,18 @@ class MonitorStore(context: Context) {
         save(current)
     }
 
+    /**
+     * 只改保护期。启动中的保护给得宽一点，等目标应用真的起来之后再收紧，
+     * 免得冷启动比保护期慢时被守护当成「进程已结束」冻回去。
+     */
+    fun touch(packageName: String, userId: Int, protectUntil: Long) = synchronized(lock) {
+        val current = all().toMutableList()
+        val index = current.indexOfFirst { it.packageName == packageName && it.userId == userId }
+        if (index < 0) return
+        current[index] = current[index].copy(protectUntil = protectUntil)
+        save(current)
+    }
+
     fun clear() = synchronized(lock) { prefs.edit().remove(KEY).apply() }
 
     fun isEmpty(): Boolean = all().isEmpty()

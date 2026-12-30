@@ -91,11 +91,14 @@ object SchemeHandler {
                     packageName = item.packageName,
                     userId = item.userId,
                     label = item.label,
-                    protectUntil = System.currentTimeMillis() + 8_000L
+                    protectUntil = System.currentTimeMillis() + LaunchProtect.INITIAL_MS
                 )
             )
             ShellDaemon.sync(context, monitor.all())
             ReFreezeService.start(context)
+            Thread { runCatching { LaunchProtect.watch(context, item.packageName, item.userId) } }
+                .apply { isDaemon = true }
+                .start()
         }
         return "已启动 ${item.label}"
     }

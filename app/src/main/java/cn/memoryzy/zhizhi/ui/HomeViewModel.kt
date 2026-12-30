@@ -16,6 +16,7 @@ import cn.memoryzy.zhizhi.core.FreezePrefs
 import cn.memoryzy.zhizhi.core.FrozenAudit
 import cn.memoryzy.zhizhi.core.FrozenStore
 import cn.memoryzy.zhizhi.core.HiddenStore
+import cn.memoryzy.zhizhi.core.LaunchProtect
 import cn.memoryzy.zhizhi.core.MonitorStore
 import cn.memoryzy.zhizhi.core.MonitorTask
 import cn.memoryzy.zhizhi.core.ShellDaemon
@@ -485,11 +486,16 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         packageName = item.packageName,
                         userId = item.userId,
                         label = item.displayLabel,
-                        protectUntil = System.currentTimeMillis() + 4_000L
+                        // 先给宽保护：冷启动可能更慢，等进程真的起来再收紧
+                        protectUntil = System.currentTimeMillis() + LaunchProtect.INITIAL_MS
                     )
                 )
                 ShellDaemon.sync(getApplication(), store.all())
                 ReFreezeService.start(getApplication())
+                val app = getApplication<android.app.Application>()
+                Thread { runCatching { LaunchProtect.watch(app, item.packageName, item.userId) } }
+                    .apply { isDaemon = true }
+                    .start()
                 true
             }
             val keys = withContext(Dispatchers.IO) { loadFrozenKeys() }
