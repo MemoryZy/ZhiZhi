@@ -11,6 +11,7 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.app.ActivityCompat
+import cn.memoryzy.zhizhi.core.HiddenGuard
 import cn.memoryzy.zhizhi.core.MonitorStore
 import cn.memoryzy.zhizhi.core.RecentsHide
 import cn.memoryzy.zhizhi.core.ShellDaemon
@@ -87,10 +88,11 @@ class MainActivity : ComponentActivity() {
                 if (!ShizukuState.ready()) return@runCatching
                 val store = MonitorStore(this)
                 val tasks = store.all()
-                if (tasks.isNotEmpty()) {
-                    ShellDaemon.sync(this, tasks)
-                    ReFreezeService.start(this)
-                }
+                // 无任务也要同步：守护常驻，隐藏应用的保冻清单靠它维持
+                ShellDaemon.sync(this, tasks)
+                if (tasks.isNotEmpty()) ReFreezeService.start(this)
+                // 打开知止时顺手补冻：隐藏应用如果被放开了，这里立刻冻回去
+                HiddenGuard.enforce(this)
             }
             guardCheck = false
         }.apply { isDaemon = true }.start()

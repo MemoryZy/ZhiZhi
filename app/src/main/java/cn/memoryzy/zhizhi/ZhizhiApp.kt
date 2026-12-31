@@ -24,8 +24,8 @@ class ZhizhiApp : Application() {
                     ShizukuState.refresh()
                 }
                 if (ShizukuState.ready()) ShellDaemon.install(this)
-                val tasks = store.all()
-                if (tasks.isNotEmpty()) ShellDaemon.sync(this, tasks)
+                // 没有任务也要同步：守护要常驻盯住隐藏应用的保冻清单
+                ShellDaemon.sync(this, store.all())
             }
         }.apply { isDaemon = true }.start()
         if (!store.isEmpty()) {

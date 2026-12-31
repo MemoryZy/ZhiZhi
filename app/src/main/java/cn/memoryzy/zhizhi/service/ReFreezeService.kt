@@ -174,9 +174,11 @@ class ReFreezeService : Service() {
 
                 val tasks = store.all()
                 if (tasks.isEmpty()) {
+                    // 没有临时解冻的应用也要同步一次：隐藏应用的保冻清单靠这一步写给守护，
+                    // 守护进程更不能在这里停掉，否则之后任何解冻都没人看着
+                    ShellDaemon.sync(this@ReFreezeService, tasks)
                     idleRounds++
                     if (idleRounds >= 3) {
-                        ShellDaemon.stop()
                         stopSelf()
                         break
                     }

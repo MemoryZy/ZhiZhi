@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v14
+# 知止 后台回冻守护 v15
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -9,6 +9,7 @@
 # v12：进程已结束时不再被残留的最近任务卡片挡住回冻
 # v13：发现熄屏时把知止的前台服务叫起来，交给精确闹钟兜底
 # v14：前台判断提到进程判断之前，冻结前再确认一次，避免刚点开的应用被冻回去
+# v15：新增「必须冻结」清单，隐藏应用即使任务丢了也会被补冻；没任务时守护也不再退出；修正卡片判定
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -16,6 +17,7 @@ T=$D/tasks
 R=$D/results
 L=$D/guard.log
 S=$D/soffsec
+M=$D/must
 
 # 每行任务格式：包名|用户ID|完整uid|保护到的时间戳(秒)|保留启用的用户列表
 # 用户ID 由知止直接给出，不再从 uid 反推，避免算错用户去冻别的东西。
@@ -30,13 +32,19 @@ dumpsys_to() {
 }
 
 # 最近任务里有没有这个应用的卡片：1 有 / 0 没有 / ? 取不到
+# Task 行形如 Task{3466ce7 #20201 type=standard A=10155:com.xunmeng.pinduoduo}，
+# 包名前面是冒号而不是斜杠，两种写法都要认
 card_state() {
   _out=$(dumpsys_to "activity recents")
+  if [ -z "$_out" ]; then
+    # dumpsys 偶尔被超时掐掉，再要一次，别把「取不到」当成「卡片没了」
+    _out=$(dumpsys_to "activity recents")
+  fi
   if [ -z "$_out" ]; then
     echo "?"
     return
   fi
-  if printf '%s' "$_out" | grep 'Task{' | grep -q "$1/"; then
+  if printf '%s' "$_out" | grep 'Task{' | grep -qE "(/|:)$1([/} ]|$)"; then
     echo "1"
   else
     echo "0"
@@ -183,22 +191,16 @@ _lastNote=0
 _lastBeat=0
 
 while [ -f $D/enable ]; do
-  if [ ! -s $T ]; then
-    sleep 2
-    continue
-  fi
-
   NOW=$(date +%s)
-  : > $D/next
+  TICK=$((TICK + 1))
 
-  # 熄屏秒数先读出来：屏幕状态判断与到点计算都要用
+  # 熄屏秒数先读出来：屏幕状态判断、心跳与到点计算都要用
   _secs=$(cat $S 2>/dev/null)
   case "$_secs" in
     ''|*[!0-9]*) _secs=0 ;;
   esac
 
   # 每三轮回查一次屏幕状态：dumpsys power 较重，不必每轮都跑
-  TICK=$((TICK + 1))
   if [ $((TICK % 3)) -eq 1 ]; then
     _wake=$(dumpsys_to power | grep -m1 -o 'mWakefulness=[A-Za-z]*' | sed 's/.*=//')
     case "$_wake" in
@@ -234,11 +236,42 @@ while [ -f $D/enable ]; do
     esac
   fi
 
-  # 心跳：诊断页能看到守护是否还活着、当前判断成什么状态
+  # 心跳：诊断页能看到守护是否还活着、当前判断成什么状态。没有任务时也要写，
+  # 否则「守护在跑但闲着」和「守护已经没了」在日志里分不出来
   if [ $((NOW - _lastBeat)) -ge 30 ]; then
-    echo "$(date +%H:%M:%S) alive tasks=$(grep -c . $T 2>/dev/null) screen=$SCR_STATE secs=$_secs" >> $L
+    echo "$(date +%H:%M:%S) alive tasks=$(grep -c . $T 2>/dev/null) must=$(grep -c . $M 2>/dev/null) screen=$SCR_STATE secs=$(cat $S 2>/dev/null)" >> $L
     _lastBeat=$NOW
   fi
+
+  # 隐藏应用保冻：清单里的应用只要还处于启用状态，就说明有人把它放开了，
+  # 而它没有守护任务（临时解冻会写进 tasks），这里直接冻回去。
+  # 每 5 轮查一次就够，pm 列表本身也要花时间
+  if [ $((TICK % 5)) -eq 1 ] && [ -s $M ]; then
+    while IFS='|' read -r PKG USER UID KEEP; do
+      if [ -z "$PKG" ] || [ -z "$USER" ]; then
+        continue
+      fi
+      # 有任务的是临时解冻，交给任务那条路处理
+      if grep -q "^$PKG|$USER|" $T 2>/dev/null; then
+        continue
+      fi
+      if ontop "$PKG"; then
+        continue
+      fi
+      if pm list packages -d --user "$USER" "$PKG" 2>/dev/null | grep -q "package:$PKG"; then
+        continue
+      fi
+      echo "$(date +%H:%M:%S) freeze $PKG user=$USER (hidden keep)" >> $L
+      freeze_user "$PKG" "$USER" "$KEEP" "$UID"
+    done < "$M"
+  fi
+
+  if [ ! -s $T ]; then
+    sleep 2
+    continue
+  fi
+
+  : > $D/next
 
   # 熄屏到点时刻：脚本自己按熄屏起点 + 设定秒数算；App 活着时另外写一个更早的到点时刻
   DUE=0

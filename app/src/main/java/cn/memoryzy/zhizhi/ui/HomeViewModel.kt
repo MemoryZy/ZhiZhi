@@ -462,6 +462,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { hiddenStore.add(item.key) }
             _state.update { it.copy(hiddenKeys = it.hiddenKeys + item.key) }
+            // 保冻清单跟着变：隐藏后守护要接手盯着它
+            withContext(Dispatchers.IO) {
+                runCatching { ShellDaemon.sync(getApplication(), store.all()) }
+            }
         }
     }
 
@@ -469,6 +473,10 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         viewModelScope.launch {
             withContext(Dispatchers.IO) { hiddenStore.remove(item.key) }
             _state.update { it.copy(hiddenKeys = it.hiddenKeys - item.key) }
+            // 保冻清单跟着变：取消隐藏后守护不该再盯着它
+            withContext(Dispatchers.IO) {
+                runCatching { ShellDaemon.sync(getApplication(), store.all()) }
+            }
         }
     }
 
@@ -480,7 +488,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 if (!ShizukuState.ready()) return@withContext false
                 if (!Freezer.unfreeze(item.packageName, item.userId)) return@withContext false
                 // 保留冻结记录：临时解冻结束后它还是「知止冻结过的应用」
-                AppLauncher.launch(item.packageName, item.userId)
+                AppLauncher.launch(
+                    item.packageName,
+                    item.userId,
+                    AppLauncher.excludeFromRecents(getApplication(), item.packageName)
+                )
                 store.upsert(
                     MonitorTask(
                         packageName = item.packageName,

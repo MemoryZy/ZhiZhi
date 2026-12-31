@@ -16,6 +16,7 @@ object ShellDaemon {
     private const val DIR = "/data/local/tmp/zhizhi"
     private const val SCRIPT = "$DIR/guard.sh"
     private const val TASKS = "$DIR/tasks"
+    private const val MUST = "$DIR/must"
     private const val RESULTS = "$DIR/results"
     private const val ENABLE = "$DIR/enable"
     private const val SCREEN_OFF_DUE = "$DIR/soff"
@@ -23,6 +24,7 @@ object ShellDaemon {
 
     @Volatile private var installed = false
     @Volatile private var lastPayload = ""
+    @Volatile private var lastMustPayload = ""
     @Volatile private var lastCheckAt = 0L
     @Volatile private var lastAlive = false
     @Volatile private var lastScreenSeconds = -1
@@ -73,13 +75,10 @@ object ShellDaemon {
         // 用户ID 直接给守护脚本，不让它从 uid 反推；uid 只用来判进程是否还活着。
         // keep 是「知止确实要求冻结」的用户，剩下被连带禁用的用户由脚本恢复。
         val records = FrozenStore(context).all()
+        val hidden = HiddenStore(context).all()
         val payload = tasks.joinToString("\n") { task ->
             val uid = ProcessWatcher.uidOf(task.packageName, task.userId) ?: 0
-            val keep = buildSet {
-                add(task.userId)
-                records.filter { it.packageName == task.packageName }.forEach { add(it.userId) }
-            }.joinToString(",")
-            "${task.packageName}|${task.userId}|$uid|${task.protectUntil / 1000}|$keep"
+            "${task.packageName}|${task.userId}|$uid|${task.protectUntil / 1000}|${keepUsers(task.packageName, task.userId, records)}"
         }
         if (payload != lastPayload) {
             writeFile(TASKS, if (payload.isEmpty()) "" else "$payload\n")
@@ -88,12 +87,25 @@ object ShellDaemon {
             lastAlive = false
         }
 
-        if (tasks.isEmpty()) {
-            ShizukuShell.exec("rm -f $ENABLE")
-            lastAlive = false
-            return true
+        // 必须冻结清单：隐藏且曾由知止冻过的应用，默认就该是冻结状态，任务丢了也要由守护补上。
+        // 只是被藏起来、从来没有冻结过的应用不算，避免把用户还在用的应用冻掉。
+        val frozenKeys = records.map { it.key }.toSet()
+        val mustPayload = hidden.filter { it in frozenKeys }.mapNotNull { key ->
+            val parts = key.split("@")
+            if (parts.size != 2) return@mapNotNull null
+            val userId = parts[1].toIntOrNull() ?: return@mapNotNull null
+            val packageName = parts[0]
+            if (WhitelistStore(context).contains(packageName)) return@mapNotNull null
+            val uid = ProcessWatcher.uidOf(packageName, userId) ?: 0
+            "$packageName|$userId|$uid|${keepUsers(packageName, userId, records, hidden)}"
+        }.joinToString("\n")
+        if (mustPayload != lastMustPayload) {
+            writeFile(MUST, if (mustPayload.isEmpty()) "" else "$mustPayload\n")
+            lastMustPayload = mustPayload
         }
 
+        // 守护要常驻：即使眼下没有临时解冻的应用，隐藏应用的保冻也需要它盯着。
+        // 以前这里在任务清空时删掉 enable 文件，脚本随即退出，之后任何解冻都没人管。
         ShizukuShell.exec("touch $ENABLE")
 
         // 熄屏回冻的秒数同步给脚本：脚本自己判断屏幕状态并计时，不依赖 App 进程是否活着
@@ -113,6 +125,23 @@ object ShellDaemon {
         lastAlive = isRunning() || startDaemon()
         return lastAlive
     }
+
+    /**
+     * 冻结某个包时要保留启用的用户：ColorOS 冻一个用户会连带禁掉同包其它用户，
+     * 脚本据此把不该冻的再启用回来。隐藏清单里的同包用户也算「要求冻结」。
+     */
+    private fun keepUsers(
+        packageName: String,
+        userId: Int,
+        records: List<FrozenRecord>,
+        hidden: Set<String> = emptySet()
+    ): String = buildSet {
+        add(userId)
+        records.filter { it.packageName == packageName }.forEach { add(it.userId) }
+        hidden.filter { it.startsWith("$packageName@") }
+            .mapNotNull { it.substringAfter("@").toIntOrNull() }
+            .forEach { add(it) }
+    }.joinToString(",")
 
     /** 读取并清空回冻结果：包名 / 用户 / 是否成功 */
     fun drain(): List<Triple<String, Int, Boolean>> {

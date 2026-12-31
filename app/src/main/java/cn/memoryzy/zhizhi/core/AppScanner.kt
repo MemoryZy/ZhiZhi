@@ -199,6 +199,10 @@ object AppScanner {
         return result.out.lineSequence().any { it.trim() == "package:$packageName" }
     }
 
+    /** 某个包的显示名；查不到时退回包名本身 */
+    fun labelOf(context: Context, packageName: String): String =
+        labelOf(context.packageManager, packageName, null)
+
     private fun isSystemApp(info: ApplicationInfo): Boolean =
         (info.flags and (ApplicationInfo.FLAG_SYSTEM or ApplicationInfo.FLAG_UPDATED_SYSTEM_APP)) != 0
 
