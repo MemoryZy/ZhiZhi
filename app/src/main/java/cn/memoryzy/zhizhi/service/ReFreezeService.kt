@@ -312,7 +312,7 @@ class ReFreezeService : Service() {
 
         val snapshot = ProcessWatcher.snapshot()
         if (!snapshot.valid) return false
-        val recents = RecentsProbe.packages() ?: return false
+        val recents = RecentsProbe.visiblePackages() ?: return false
         val top = RecentsProbe.topPackage()
 
         val swiped = candidates

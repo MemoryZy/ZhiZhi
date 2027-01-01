@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v15
+# 知止 后台回冻守护 v16
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -10,6 +10,7 @@
 # v13：发现熄屏时把知止的前台服务叫起来，交给精确闹钟兜底
 # v14：前台判断提到进程判断之前，冻结前再确认一次，避免刚点开的应用被冻回去
 # v15：新增「必须冻结」清单，隐藏应用即使任务丢了也会被补冻；没任务时守护也不再退出；修正卡片判定
+# v16：卡片判定排除「不进最近任务」的任务，这类任务会以 isExcluded 长期留在转储里，不能当成卡片
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -34,6 +35,8 @@ dumpsys_to() {
 # 最近任务里有没有这个应用的卡片：1 有 / 0 没有 / ? 取不到
 # Task 行形如 Task{3466ce7 #20201 type=standard A=10155:com.xunmeng.pinduoduo}，
 # 包名前面是冒号而不是斜杠，两种写法都要认
+# 启动时带了「不进最近任务」标志的任务（后台隐藏）在转储里表现为 isExcluded=true，
+# 划掉之后它仍会长期留在转储里，不当成卡片，否则应用永远等不到回冻
 card_state() {
   _out=$(dumpsys_to "activity recents")
   if [ -z "$_out" ]; then
@@ -44,7 +47,19 @@ card_state() {
     echo "?"
     return
   fi
-  if printf '%s' "$_out" | grep 'Task{' | grep -qE "(/|:)$1([/} ]|$)"; then
+  _excluded=$(printf '%s\n' "$_out" | awk '
+    /RecentTaskInfo #[0-9]+:/ { cur=""; next }
+    /^[ ]*id=[0-9]+/ { if (cur=="") { s=$0; sub(/^[ ]*id=/,"",s); sub(/[^0-9].*/,"",s); cur=s } }
+    /isExcluded=true/ { if (cur!="") { print cur; cur="" } }')
+  _vis=$(printf '%s\n' "$_out" | grep 'Task{' | grep -v 'mHiddenTasks' | grep -E "(/|:)$1([/} ]|$)" | while IFS= read -r _line; do
+    _tid=$(printf '%s' "$_line" | sed -n 's/.*#\([0-9][0-9]*\).*/\1/p')
+    if [ -n "$_tid" ] && printf '%s\n' "$_excluded" | grep -qx "$_tid"; then
+      continue
+    fi
+    echo 1
+    break
+  done)
+  if [ "$_vis" = "1" ]; then
     echo "1"
   else
     echo "0"
