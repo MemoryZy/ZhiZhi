@@ -24,6 +24,31 @@ object LaunchProtect {
 
     private const val STEP_MS = 400L
 
+    /**
+     * 解冻之前先登记保护窗。
+     *
+     * 守护脚本只认任务表：解冻到任务写入之间有一两秒空档，这期间脚本看到的
+     * 是「应用已启用、没有任务、进程还没起来」，会直接把它冻回去，表现为点了应用闪退。
+     * 所以先写任务再解冻。
+     */
+    fun arm(context: Context, store: MonitorStore, packageName: String, userId: Int, label: String) {
+        store.upsert(
+            MonitorTask(
+                packageName = packageName,
+                userId = userId,
+                label = label,
+                protectUntil = System.currentTimeMillis() + INITIAL_MS
+            )
+        )
+        ShellDaemon.sync(context, store.all())
+    }
+
+    /** 拉起失败时收掉预登记的保护窗，别让应用被一次没成功的启动挂着 */
+    fun disarm(context: Context, store: MonitorStore, packageName: String, userId: Int) {
+        store.remove(packageName, userId)
+        ShellDaemon.sync(context, store.all())
+    }
+
     /** 阻塞调用：放到 IO 线程里跑 */
     fun watch(context: Context, packageName: String, userId: Int) {
         val store = MonitorStore(context)

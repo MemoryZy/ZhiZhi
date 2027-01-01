@@ -486,12 +486,18 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
             val ok = withContext(Dispatchers.IO) {
                 if (!ShizukuState.ready()) ShizukuState.refresh()
                 if (!ShizukuState.ready()) return@withContext false
-                if (!Freezer.unfreeze(item.packageName, item.userId)) return@withContext false
+                val app = getApplication<android.app.Application>()
+                // 先登记保护窗再解冻，守护脚本才不会在冷启动的空档里把它冻回去
+                LaunchProtect.arm(app, store, item.packageName, item.userId, item.displayLabel)
+                if (!Freezer.unfreezeSettled(item.packageName, item.userId)) {
+                    LaunchProtect.disarm(app, store, item.packageName, item.userId)
+                    return@withContext false
+                }
                 // 保留冻结记录：临时解冻结束后它还是「知止冻结过的应用」
                 AppLauncher.launch(
                     item.packageName,
                     item.userId,
-                    AppLauncher.excludeFromRecents(getApplication(), item.packageName)
+                    AppLauncher.excludeFromRecents(app, item.packageName)
                 )
                 store.upsert(
                     MonitorTask(
@@ -502,9 +508,8 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                         protectUntil = System.currentTimeMillis() + LaunchProtect.INITIAL_MS
                     )
                 )
-                ShellDaemon.sync(getApplication(), store.all())
-                ReFreezeService.start(getApplication())
-                val app = getApplication<android.app.Application>()
+                ShellDaemon.sync(app, store.all())
+                ReFreezeService.start(app)
                 Thread { runCatching { LaunchProtect.watch(app, item.packageName, item.userId) } }
                     .apply { isDaemon = true }
                     .start()

@@ -118,7 +118,13 @@ class ShortcutLaunchActivity : ComponentActivity() {
                 }
                 if (!ShizukuState.ready()) return@withContext false
 
-                if (!Freezer.unfreeze(packageName, userId)) return@withContext false
+                val store = MonitorStore(appContext)
+                // 先登记保护窗再解冻，守护脚本才不会在冷启动的空档里把它冻回去
+                LaunchProtect.arm(appContext, store, packageName, userId, label ?: packageName)
+                if (!Freezer.unfreezeSettled(packageName, userId)) {
+                    LaunchProtect.disarm(appContext, store, packageName, userId)
+                    return@withContext false
+                }
 
                 // 注意：这里不清 FrozenStore。临时解冻只是「当前可用」，
                 // 它仍然属于「知止冻结过的应用」，回冻后还要按冻结态展示。
@@ -127,9 +133,11 @@ class ShortcutLaunchActivity : ComponentActivity() {
                     userId,
                     AppLauncher.excludeFromRecents(appContext, packageName)
                 )
-                if (!launched) return@withContext false
+                if (!launched) {
+                    LaunchProtect.disarm(appContext, store, packageName, userId)
+                    return@withContext false
+                }
 
-                val store = MonitorStore(appContext)
                 store.upsert(
                     MonitorTask(
                         packageName = packageName,

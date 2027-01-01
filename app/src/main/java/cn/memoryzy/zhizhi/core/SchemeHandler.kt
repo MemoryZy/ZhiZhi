@@ -76,7 +76,11 @@ object SchemeHandler {
 
     private fun open(context: Context, item: AppItem): String {
         val wasFrozen = FrozenStore(context).all().any { it.key == item.key }
-        if (!Freezer.unfreeze(item.packageName, item.userId)) {
+        val monitor = MonitorStore(context)
+        // 冻结过的应用先登记保护窗再解冻，守护脚本才不会在冷启动的空档里把它冻回去
+        if (wasFrozen) LaunchProtect.arm(context, monitor, item.packageName, item.userId, item.label)
+        if (!Freezer.unfreezeSettled(item.packageName, item.userId)) {
+            if (wasFrozen) LaunchProtect.disarm(context, monitor, item.packageName, item.userId)
             return "启动失败，请确认 Shizuku 仍在运行"
         }
         if (!AppLauncher.launch(
@@ -85,12 +89,12 @@ object SchemeHandler {
                 AppLauncher.excludeFromRecents(context, item.packageName)
             )
         ) {
+            if (wasFrozen) LaunchProtect.disarm(context, monitor, item.packageName, item.userId)
             return "打开 ${item.label} 失败"
         }
         // 冻结过的应用启动后要回到「临时解冻」的看守里，关闭即回冻；
         // 本来就没冻结的直接启动，不必留下守护任务。
         if (wasFrozen) {
-            val monitor = MonitorStore(context)
             monitor.upsert(
                 MonitorTask(
                     packageName = item.packageName,
