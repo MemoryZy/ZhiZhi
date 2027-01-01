@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v16
+# 知止 后台回冻守护 v17
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -11,6 +11,7 @@
 # v14：前台判断提到进程判断之前，冻结前再确认一次，避免刚点开的应用被冻回去
 # v15：新增「必须冻结」清单，隐藏应用即使任务丢了也会被补冻；没任务时守护也不再退出；修正卡片判定
 # v16：卡片判定排除「不进最近任务」的任务，这类任务会以 isExcluded 长期留在转储里，不能当成卡片
+# v17：区分「有卡片」与「只有被排除的任务」，后台隐藏的应用不再因为看不到卡片被提前冻回去
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -32,11 +33,11 @@ dumpsys_to() {
   fi
 }
 
-# 最近任务里有没有这个应用的卡片：1 有 / 0 没有 / ? 取不到
+# 最近任务里有没有这个应用的卡片：1 有 / 0 没有 / 2 只有被排除的任务 / ? 取不到
 # Task 行形如 Task{3466ce7 #20201 type=standard A=10155:com.xunmeng.pinduoduo}，
 # 包名前面是冒号而不是斜杠，两种写法都要认
-# 启动时带了「不进最近任务」标志的任务（后台隐藏）在转储里表现为 isExcluded=true，
-# 划掉之后它仍会长期留在转储里，不当成卡片，否则应用永远等不到回冻
+# 启动时带了「不进最近任务」标志的任务（后台隐藏）在转储里表现为 isExcluded=true：
+# 这种应用本来就没有卡片可划，不能因为「没卡片」就当成已经退出，否则刚打开十几秒就被冻回去
 card_state() {
   _out=$(dumpsys_to "activity recents")
   if [ -z "$_out" ]; then
@@ -51,19 +52,19 @@ card_state() {
     /RecentTaskInfo #[0-9]+:/ { cur=""; next }
     /^[ ]*id=[0-9]+/ { if (cur=="") { s=$0; sub(/^[ ]*id=/,"",s); sub(/[^0-9].*/,"",s); cur=s } }
     /isExcluded=true/ { if (cur!="") { print cur; cur="" } }')
-  _vis=$(printf '%s\n' "$_out" | grep 'Task{' | grep -v 'mHiddenTasks' | grep -E "(/|:)$1([/} ]|$)" | while IFS= read -r _line; do
-    _tid=$(printf '%s' "$_line" | sed -n 's/.*#\([0-9][0-9]*\).*/\1/p')
-    if [ -n "$_tid" ] && printf '%s\n' "$_excluded" | grep -qx "$_tid"; then
+  _ids=$(printf '%s\n' "$_out" | grep 'Task{' | grep -v 'mHiddenTasks' | grep -E "(/|:)$1([/} ]|$)" | sed -n 's/.*#\([0-9][0-9]*\).*/\1/p')
+  _state=0
+  for _tid in $_ids; do
+    if [ -n "$_excluded" ] && printf '%s\n' "$_excluded" | grep -qx "$_tid"; then
+      if [ "$_state" = "0" ]; then
+        _state=2
+      fi
       continue
     fi
-    echo 1
+    _state=1
     break
-  done)
-  if [ "$_vis" = "1" ]; then
-    echo "1"
-  else
-    echo "0"
-  fi
+  done
+  echo "$_state"
 }
 
 # 进程还在不在。uid 缺失也能判：包名 / u<user>_a<appid> / pidof 三路兜底
@@ -365,11 +366,19 @@ while [ -f $D/enable ]; do
       continue
     fi
 
+    # 后台隐藏的应用本来就没有卡片可划，只有进程真的没了才冻，
+    # 不能按「没卡片」处理，否则刚打开十几秒就被冻回去
+    if [ "$_card" = "2" ]; then
+      note "keep-excluded $PKG"
+      echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
+      continue
+    fi
+
     if [ "$_card" = "0" ]; then
       # 卡片没了再确认一次，避免 dumpsys 抖动导致误冻
       sleep 2
       _card2=$(card_state "$PKG")
-      if [ "$_card2" = "1" ] || ontop "$PKG"; then
+      if [ "$_card2" = "1" ] || [ "$_card2" = "2" ] || ontop "$PKG"; then
         note "keep-recheck $PKG"
         echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
         continue

@@ -314,10 +314,13 @@ class ReFreezeService : Service() {
         if (!snapshot.valid) return false
         val recents = RecentsProbe.visiblePackages() ?: return false
         val top = RecentsProbe.topPackage()
+        // 后台隐藏的应用本来就没有卡片可划，最近任务里看不到是常态，不能据此回冻
+        val excludedOnly = RecentsProbe.excludedOnlyPackages()
 
         val swiped = candidates
             .filter { task ->
-                snapshot.isRunning(task.packageName, task.userId) &&
+                task.packageName !in excludedOnly &&
+                    snapshot.isRunning(task.packageName, task.userId) &&
                     task.packageName !in recents &&
                     task.packageName != top
             }
