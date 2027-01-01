@@ -83,12 +83,7 @@ object SchemeHandler {
             if (wasFrozen) LaunchProtect.disarm(context, monitor, item.packageName, item.userId)
             return "启动失败，请确认 Shizuku 仍在运行"
         }
-        if (!AppLauncher.launch(
-                item.packageName,
-                item.userId,
-                AppLauncher.excludeFromRecents(context, item.packageName)
-            )
-        ) {
+        if (!AppLauncher.launch(item.packageName, item.userId)) {
             if (wasFrozen) LaunchProtect.disarm(context, monitor, item.packageName, item.userId)
             return "打开 ${item.label} 失败"
         }

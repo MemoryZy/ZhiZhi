@@ -494,11 +494,7 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     return@withContext false
                 }
                 // 保留冻结记录：临时解冻结束后它还是「知止冻结过的应用」
-                AppLauncher.launch(
-                    item.packageName,
-                    item.userId,
-                    AppLauncher.excludeFromRecents(app, item.packageName)
-                )
+                AppLauncher.launch(item.packageName, item.userId)
                 store.upsert(
                     MonitorTask(
                         packageName = item.packageName,
