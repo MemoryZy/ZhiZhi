@@ -24,6 +24,9 @@ object LaunchProtect {
 
     private const val STEP_MS = 400L
 
+    /** 宽限期在保护窗之外再留一点余量 */
+    private const val GRACE_EXTRA_SECONDS = 6L
+
     /**
      * 解冻之前先登记保护窗。
      *
@@ -41,6 +44,9 @@ object LaunchProtect {
             )
         )
         ShellDaemon.sync(context, store.all())
+        // 再单独记一条宽限期：它不依赖任务表，任务表哪怕有一瞬间的空档，
+        // 守护也不会用保冻清单把这个应用冻回去
+        ShellDaemon.grace(packageName, userId, INITIAL_MS / 1000 + GRACE_EXTRA_SECONDS)
     }
 
     /** 拉起失败时收掉预登记的保护窗，别让应用被一次没成功的启动挂着 */
@@ -59,5 +65,6 @@ object LaunchProtect {
         }
         store.touch(packageName, userId, System.currentTimeMillis() + SETTLED_MS)
         ShellDaemon.sync(context, store.all())
+        ShellDaemon.grace(packageName, userId, SETTLED_MS / 1000 + 2)
     }
 }

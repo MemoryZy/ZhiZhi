@@ -16,6 +16,8 @@ object ShellDaemon {
     private const val DIR = "/data/local/tmp/zhizhi"
     private const val SCRIPT = "$DIR/guard.sh"
     private const val TASKS = "$DIR/tasks"
+    private const val TASKS_LOCK = "$DIR/tlock"
+    private const val GRACE = "$DIR/grace"
     private const val MUST = "$DIR/must"
     private const val RESULTS = "$DIR/results"
     private const val ENABLE = "$DIR/enable"
@@ -81,10 +83,13 @@ object ShellDaemon {
             "${task.packageName}|${task.userId}|$uid|${task.protectUntil / 1000}|${keepUsers(task.packageName, task.userId, records)}"
         }
         if (payload != lastPayload) {
-            writeFile(TASKS, if (payload.isEmpty()) "" else "$payload\n")
-            lastPayload = payload
-            lastCheckAt = 0L
-            lastAlive = false
+            // 写成功才更新缓存：写失败还记成「已经写过」，之后同样的内容就再也不会重写，
+            // 任务在守护那边等于凭空消失，刚解冻的应用会被立刻冻回去
+            if (writeTasks(payload)) {
+                lastPayload = payload
+                lastCheckAt = 0L
+                lastAlive = false
+            }
         }
 
         // 必须冻结清单：隐藏且曾由知止冻过的应用，默认就该是冻结状态，任务丢了也要由守护补上。
@@ -100,8 +105,9 @@ object ShellDaemon {
             "$packageName|$userId|$uid|${keepUsers(packageName, userId, records, hidden)}"
         }.joinToString("\n")
         if (mustPayload != lastMustPayload) {
-            writeFile(MUST, if (mustPayload.isEmpty()) "" else "$mustPayload\n")
-            lastMustPayload = mustPayload
+            if (writeFile(MUST, if (mustPayload.isEmpty()) "" else "$mustPayload\n")) {
+                lastMustPayload = mustPayload
+            }
         }
 
         // 守护要常驻：即使眼下没有临时解冻的应用，隐藏应用的保冻也需要它盯着。
@@ -213,6 +219,42 @@ object ShellDaemon {
 
     private fun writeFile(path: String, content: String): Boolean {
         val encoded = Base64.encodeToString(content.toByteArray(), Base64.NO_WRAP)
-        return ShizukuShell.exec("printf '%s' '$encoded' | base64 -d > $path 2>/dev/null").ok
+        // 同样先写临时文件再改名：守护脚本可能正在读这个文件，读到半截内容会误判
+        return ShizukuShell.exec(
+            "printf '%s' '$encoded' | base64 -d > $path.new 2>/dev/null && mv -f $path.new $path"
+        ).ok
+    }
+
+    /**
+     * 写任务表：先写临时文件再原子改名，并且与守护脚本共用一把锁。
+     *
+     * 守护脚本每一轮都会重写这个文件，它随时可能在读；直接覆盖会出现
+     * 「读到的内容里没有刚登记的任务」，于是刚解冻的应用被当成没任务而冻回去。
+     */
+    private fun writeTasks(payload: String): Boolean {
+        val content = if (payload.isEmpty()) "" else "$payload\n"
+        val encoded = Base64.encodeToString(content.toByteArray(), Base64.NO_WRAP)
+        return ShizukuShell.exec(
+            "_lk=0; while [ \"\$_lk\" -lt 40 ]; do " +
+                "if mkdir $TASKS_LOCK 2>/dev/null; then break; fi; " +
+                "\$_lk=\$((_lk + 1)); sleep 0.1; done; " +
+                "printf '%s' '$encoded' | base64 -d > $TASKS.new 2>/dev/null && " +
+                "mv -f $TASKS.new $TASKS; " +
+                "rmdir $TASKS_LOCK 2>/dev/null; true"
+        ).ok
+    }
+
+    /**
+     * 登记「刚解冻」的宽限期：守护脚本在这段时间里不会用保冻清单把它冻回去，
+     * 任务表哪怕出现一瞬间的空档也不会误杀。
+     */
+    fun grace(packageName: String, userId: Int, seconds: Long) {
+        if (!ShizukuState.ready()) return
+        val until = System.currentTimeMillis() / 1000 + seconds
+        runCatching {
+            ShizukuShell.exec(
+                "printf '%s|%s|%s\\n' '$packageName' '$userId' '$until' >> $GRACE 2>/dev/null; true"
+            )
+        }
     }
 }

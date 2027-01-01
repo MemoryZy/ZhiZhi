@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v17
+# 知止 后台回冻守护 v18
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -12,6 +12,7 @@
 # v15：新增「必须冻结」清单，隐藏应用即使任务丢了也会被补冻；没任务时守护也不再退出；修正卡片判定
 # v16：卡片判定排除「不进最近任务」的任务，这类任务会以 isExcluded 长期留在转储里，不能当成卡片
 # v17：区分「有卡片」与「只有被排除的任务」，后台隐藏的应用不再因为看不到卡片被提前冻回去
+# v18：任务表改为加锁 + 合并提交，知止在守护处理期间新登记的保护窗不会被覆盖；补「刚解冻宽限期」
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -20,6 +21,12 @@ R=$D/results
 L=$D/guard.log
 S=$D/soffsec
 M=$D/must
+# 本轮处理开始时的任务表快照：收尾时拿它和文件对比，区分「知止新加的」「知止删掉的」
+SN=$D/snap
+# 任务表的改写锁：知止与守护都要拿，避免互相覆盖
+TL=$D/tlock
+# 刚解冻的宽限期：包名|用户|截止秒，任何一轮都不许在宽限期内把它冻回去
+GR=$D/grace
 
 # 每行任务格式：包名|用户ID|完整uid|保护到的时间戳(秒)|保留启用的用户列表
 # 用户ID 由知止直接给出，不再从 uid 反推，避免算错用户去冻别的东西。
@@ -114,6 +121,87 @@ note() {
     echo "$(date +%H:%M:%S) $*" >> $L
     _lastNote=$NOW
   fi
+}
+
+# 任务表改写锁：mkdir 是原子的，抢不到就短促重试
+tlock() {
+  _i=0
+  while [ $_i -lt 40 ]; do
+    if mkdir $TL 2>/dev/null; then return 0; fi
+    _i=$((_i + 1))
+    sleep 0.1
+  done
+  return 1
+}
+
+tunlock() {
+  rmdir $TL 2>/dev/null
+}
+
+# 这个应用是否还在「刚解冻」的宽限期里
+in_grace() {
+  [ -s $GR ] || return 1
+  awk -F'|' -v p="$1" -v u="$2" -v n="$NOW" \
+    '$1==p && $2==u && ($3+0)>n {f=1; exit} END{exit !f}' $GR 2>/dev/null
+}
+
+# 宽限期清单只在攒得多的时候清一次：知止随时会往里追加，
+# 每轮都重写这个文件，刚追加的那一行可能正好落在改写中间被删掉
+trim_grace() {
+  [ -s $GR ] || return 0
+  _gc=$(grep -c . $GR 2>/dev/null)
+  case "$_gc" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  if [ "$_gc" -lt 40 ]; then return 0; fi
+  awk -F'|' -v n="$NOW" '($3+0)>n' $GR > $GR.tmp 2>/dev/null && mv -f $GR.tmp $GR 2>/dev/null
+}
+
+# 提交本轮任务表。
+# 知止随时会重写这个文件（登记保护窗、撤销任务），直接用本轮算出来的内容覆盖，
+# 会把它刚写进去的保护窗抹掉，表现就是「刚解冻一秒又被冻回去」。
+# 所以按快照做三方合并：知止新加的行照抄，知止删掉的行跟着删，其余以本轮判断为准。
+commit_tasks() {
+  [ -f $D/next ] || return 0
+  tlock
+  _m=$D/next.m
+  cp -f $D/next $_m 2>/dev/null
+  [ -f $_m ] || : > $_m
+  # 1) 知止已经删掉的任务，本轮也删掉；同一条任务以更晚的保护期为准
+  : > $_m.2
+  while IFS='|' read -r _kp _ku _kx _kp2 _kk; do
+    [ -z "$_kp" ] && continue
+    _cur=$(grep -m1 -F -- "$_kp|$_ku|" $T 2>/dev/null)
+    if [ -z "$_cur" ]; then continue; fi
+    _cprot=$(printf '%s' "$_cur" | cut -d'|' -f4)
+    case "$_cprot" in
+      ''|*[!0-9]*) _cprot=0 ;;
+    esac
+    case "$_kp2" in
+      ''|*[!0-9]*) _kp2=0 ;;
+    esac
+    if [ "$_cprot" -gt "$_kp2" ]; then _kp2=$_cprot; fi
+    printf '%s|%s|%s|%s|%s\n' "$_kp" "$_ku" "$_kx" "$_kp2" "$_kk" >> $_m.2
+  done < $_m
+  # 2) 知止在这一轮期间新登记的任务，整行以知止写的为准
+  if [ -s $T ] && [ -s $SN ]; then
+    while IFS='|' read -r _np _nu _nx _np2 _nk; do
+      [ -z "$_np" ] && continue
+      if grep -qF -- "$_np|$_nu|" $SN 2>/dev/null; then continue; fi
+      awk -F'|' -v p="$_np" -v u="$_nu" '!($1==p && $2==u)' $_m.2 > $_m.3 2>/dev/null
+      [ -f $_m.3 ] && mv -f $_m.3 $_m.2
+      printf '%s|%s|%s|%s|%s\n' "$_np" "$_nu" "$_nx" "$_np2" "$_nk" >> $_m.2
+    done < $T
+  elif [ -s $T ]; then
+    # 快照空着（上一轮还没跑过）：把文件里的行全部当作新登记
+    while IFS='|' read -r _np _nu _nx _np2 _nk; do
+      [ -z "$_np" ] && continue
+      printf '%s|%s|%s|%s|%s\n' "$_np" "$_nu" "$_nx" "$_np2" "$_nk" >> $_m.2
+    done < $T
+  fi
+  mv -f $_m.2 $T 2>/dev/null
+  rm -f $D/next $_m $_m.2 $_m.3 2>/dev/null
+  tunlock
 }
 
 # 冻结指定用户，并恢复被连带禁用的其它用户
@@ -259,6 +347,15 @@ while [ -f $D/enable ]; do
     _lastBeat=$NOW
   fi
 
+  # 本轮开始前给任务表拍个快照，处理期间知止改动它也能在收尾时对齐
+  tlock
+  cp -f $T $SN 2>/dev/null
+  tunlock
+  rm -f $SN.tmp
+  [ -f $SN ] || : > $SN
+  trim_grace
+  : > $D/next
+
   # 隐藏应用保冻：清单里的应用只要还处于启用状态，就说明有人把它放开了，
   # 而它没有守护任务（临时解冻会写进 tasks），这里直接冻回去。
   # 每 5 轮查一次就够，pm 列表本身也要花时间
@@ -268,7 +365,11 @@ while [ -f $D/enable ]; do
         continue
       fi
       # 有任务的是临时解冻，交给任务那条路处理
-      if grep -q "^$PKG|$USER|" $T 2>/dev/null; then
+      if grep -qF -- "$PKG|$USER|" $SN 2>/dev/null; then
+        continue
+      fi
+      # 刚解冻的宽限期里一律不动：任务表还没写进来之前也不许动手
+      if in_grace "$PKG" "$USER"; then
         continue
       fi
       if ontop "$PKG"; then
@@ -282,12 +383,12 @@ while [ -f $D/enable ]; do
     done < "$M"
   fi
 
-  if [ ! -s $T ]; then
+  if [ ! -s $SN ]; then
+    # 没有任务时也要把空表提交回去：知止撤销任务后任务表该跟着清空
+    commit_tasks
     sleep 2
     continue
   fi
-
-  : > $D/next
 
   # 熄屏到点时刻：脚本自己按熄屏起点 + 设定秒数算；App 活着时另外写一个更早的到点时刻
   DUE=0
@@ -321,9 +422,9 @@ while [ -f $D/enable ]; do
       fi
       echo "$(date +%H:%M:%S) freeze $PKG user=$USER (screen off due)" >> $L
       freeze_user "$PKG" "$USER" "$KEEP" "$UID"
-    done < "$T"
+    done < "$SN"
     rm -f $D/soff
-    mv -f $D/next $T 2>/dev/null
+    commit_tasks
     sleep 1
     continue
   fi
@@ -391,16 +492,16 @@ while [ -f $D/enable ]; do
     # 取不到最近任务、进程也还活着：当作在用，不动
     note "keep-unknown-card $PKG"
     echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
-  done < "$T"
+  done < "$SN"
 
   # 日志别无限长
   if [ -f $L ] && [ $(wc -c < $L) -gt 32768 ]; then
     tail -n 100 $L > $L.tmp && mv -f $L.tmp $L
   fi
 
-  # 只有本轮确实写出了新任务文件才替换，避免并发/被清目录时刷 mv 报错
+  # 只有本轮确实写出了新任务文件才提交，避免并发/被清目录时刷 mv 报错
   if [ -f $D/next ]; then
-    mv -f $D/next $T 2>/dev/null
+    commit_tasks
   fi
   sleep 1
 done
