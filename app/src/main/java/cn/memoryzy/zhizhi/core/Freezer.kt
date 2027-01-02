@@ -45,17 +45,24 @@ object Freezer {
     /**
      * 解冻并等状态真正落定再返回。
      *
-     * `pm enable` 到包状态生效之间有个间隙，系统的状态变更会清理进程：
-     * 紧接着拉起就会出现「起来一下又闪退」，再点一次才正常。这里先确认启用，
-     * 再留一小段缓冲，让状态变更的清理先过去。
+     * `pm enable` 返回成功不等于状态已经生效：ColorOS 上包被禁用久了，启用状态要过一两秒
+     * 才在包管理器里可见。以前只等两秒，第一次解冻就常常判定失败，再点一次（此时状态已经切过来了）
+     * 反而成功。这里给足等待，并且状态切换偶发失败时直接重试一次。
      */
-    fun unfreezeSettled(packageName: String, userId: Int, timeoutMs: Long = 2_000L): Boolean {
-        if (!unfreeze(packageName, userId)) return false
+    fun unfreezeSettled(packageName: String, userId: Int, timeoutMs: Long = 5_000L): Boolean {
+        // 包管理器与 pm 抢锁时会瞬时失败，重试一次即可
+        if (!unfreeze(packageName, userId) && !unfreeze(packageName, userId)) return false
         val deadline = SystemClock.elapsedRealtime() + timeoutMs
+        var enabled = false
         while (SystemClock.elapsedRealtime() < deadline) {
-            if (isEnabled(packageName, userId) == true) break
-            runCatching { Thread.sleep(100) }
+            if (isEnabled(packageName, userId) == true) {
+                enabled = true
+                break
+            }
+            runCatching { Thread.sleep(120) }
         }
+        if (!enabled) return false
+        // 状态落定后系统还会清理一次进程，等它过去再拉起
         runCatching { Thread.sleep(SETTLE_MS) }
         return isEnabled(packageName, userId) != false
     }

@@ -128,12 +128,6 @@ class ShortcutLaunchActivity : ComponentActivity() {
 
                 // 注意：这里不清 FrozenStore。临时解冻只是「当前可用」，
                 // 它仍然属于「知止冻结过的应用」，回冻后还要按冻结态展示。
-                val launched = AppLauncher.launch(packageName, userId)
-                if (!launched) {
-                    LaunchProtect.disarm(appContext, store, packageName, userId)
-                    return@withContext false
-                }
-
                 store.upsert(
                     MonitorTask(
                         packageName = packageName,
@@ -150,6 +144,8 @@ class ShortcutLaunchActivity : ComponentActivity() {
                 Thread { runCatching { LaunchProtect.watch(appContext, packageName, userId) } }
                     .apply { isDaemon = true }
                     .start()
+                // 保护窗登记之后再拉起：反过来会出现「刚点开就被守护冻回去」
+                AppLauncher.launch(packageName, userId)
                 true
             }
 

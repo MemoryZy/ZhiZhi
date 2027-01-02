@@ -483,18 +483,25 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
     fun tempOpen(item: AppItem) {
         viewModelScope.launch {
             _state.update { it.copy(busyKey = item.key) }
-            val ok = withContext(Dispatchers.IO) {
-                if (!ShizukuState.ready()) ShizukuState.refresh()
-                if (!ShizukuState.ready()) return@withContext false
+            var error: String? = null
+            var thawed = false
+            withContext(Dispatchers.IO) {
+                if (!readyWithRetry()) {
+                    error = "Shizuku 未连接，请先启动 Shizuku"
+                    ShellDaemon.appendLog("temp-open fail ${item.packageName}: shizuku 未连接")
+                    return@withContext
+                }
                 val app = getApplication<android.app.Application>()
                 // 先登记保护窗再解冻，守护脚本才不会在冷启动的空档里把它冻回去
                 LaunchProtect.arm(app, store, item.packageName, item.userId, item.displayLabel)
                 if (!Freezer.unfreezeSettled(item.packageName, item.userId)) {
                     LaunchProtect.disarm(app, store, item.packageName, item.userId)
-                    return@withContext false
+                    error = "解冻未完成，请重试"
+                    ShellDaemon.appendLog("temp-open fail ${item.packageName}: 解冻未生效")
+                    return@withContext
                 }
+                thawed = true
                 // 保留冻结记录：临时解冻结束后它还是「知止冻结过的应用」
-                AppLauncher.launch(item.packageName, item.userId)
                 store.upsert(
                     MonitorTask(
                         packageName = item.packageName,
@@ -509,24 +516,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 Thread { runCatching { LaunchProtect.watch(app, item.packageName, item.userId) } }
                     .apply { isDaemon = true }
                     .start()
-                true
+                // 保护窗登记好之后再拉起：反过来会出现「刚点开就被守护冻回去」
+                if (!AppLauncher.launch(item.packageName, item.userId)) {
+                    error = "已解冻，但未能打开"
+                }
             }
             val keys = withContext(Dispatchers.IO) { loadFrozenKeys() }
             _state.update { current ->
                 current.copy(
                     busyKey = null,
-                    frozenKeys = if (ok) keys else current.frozenKeys,
-                    apps = if (ok) current.apps.map {
+                    frozenKeys = keys,
+                    apps = if (thawed) current.apps.map {
                         if (it.key == item.key) it.copy(enabled = true) else it
                     } else current.apps,
-                    message = if (ok) {
-                        "已临时解冻 ${item.displayLabel}，关闭后会自动冻结"
-                    } else {
-                        "打开失败，请确认 Shizuku 已授权"
-                    }
+                    message = error ?: "已临时解冻 ${item.displayLabel}，关闭后会自动冻结"
                 )
             }
         }
+    }
+
+    /** Shizuku 连接有时在刚回到知止的瞬间还没好，给它一次重试的机会 */
+    private fun readyWithRetry(): Boolean {
+        if (ShizukuState.ready()) return true
+        ShizukuState.refresh()
+        if (ShizukuState.ready()) return true
+        runCatching { Thread.sleep(400) }
+        ShizukuState.refresh()
+        return ShizukuState.ready()
     }
 
     /** 保存自定义名称与内置图标；两个都空就是恢复原样 */

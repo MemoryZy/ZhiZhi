@@ -84,7 +84,6 @@ object SchemeHandler {
             return "启动失败，请确认 Shizuku 仍在运行"
         }
         if (!AppLauncher.launch(item.packageName, item.userId)) {
-            if (wasFrozen) LaunchProtect.disarm(context, monitor, item.packageName, item.userId)
             return "打开 ${item.label} 失败"
         }
         // 冻结过的应用启动后要回到「临时解冻」的看守里，关闭即回冻；
