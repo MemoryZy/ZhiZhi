@@ -14,15 +14,15 @@ import android.os.SystemClock
 object LaunchProtect {
 
     /** 解冻 + 拉起阶段的宽保护：冷启动慢一点也不会被误冻 */
-    const val INITIAL_MS = 20_000L
+    const val INITIAL_MS = 25_000L
 
-    /** 进程出现之后再保护这么久，之后的判断交给守护脚本 */
-    private const val SETTLED_MS = 6_000L
+    /** 确认到前台之后再保护这么久，之后的判断交给守护脚本 */
+    private const val SETTLED_MS = 8_000L
 
-    /** 最多观察这么久，等不到进程就按超时收紧 */
-    private const val OBSERVE_MS = 8_000L
+    /** 最多观察这么久，等不到前台就继续按宽保护走 */
+    private const val OBSERVE_MS = 10_000L
 
-    private const val STEP_MS = 400L
+    private const val STEP_MS = 500L
 
     /** 宽限期在保护窗之外再留一点余量 */
     private const val GRACE_EXTRA_SECONDS = 6L
@@ -55,16 +55,28 @@ object LaunchProtect {
         ShellDaemon.sync(context, store.all())
     }
 
-    /** 阻塞调用：放到 IO 线程里跑 */
+    /**
+     * 阻塞调用：放到 IO 线程里跑。
+     *
+     * 只有确认应用真的到了前台才收紧保护窗。以前是「进程出现」就收紧，
+     * 冷启动时进程先起、界面后出，中间这几秒恰好是守护脚本判定「进程不在、
+     * 也不在前台」的空档，于是刚拉起就被冻回去，第二次点开才正常。
+     */
     fun watch(context: Context, packageName: String, userId: Int) {
         val store = MonitorStore(context)
         val deadline = SystemClock.elapsedRealtime() + OBSERVE_MS
+        var front = false
         while (SystemClock.elapsedRealtime() < deadline) {
-            if (ProcessWatcher.isRunning(packageName, userId)) break
+            if (RecentsProbe.topPackage() == packageName) {
+                front = true
+                break
+            }
             runCatching { Thread.sleep(STEP_MS) }
         }
-        store.touch(packageName, userId, System.currentTimeMillis() + SETTLED_MS)
+        // 没确认到前台就继续按宽保护走：宁可多留一段，也不要把正在起来的应用冻掉
+        val hold = if (front) SETTLED_MS else INITIAL_MS
+        store.touch(packageName, userId, System.currentTimeMillis() + hold)
         ShellDaemon.sync(context, store.all())
-        ShellDaemon.grace(packageName, userId, SETTLED_MS / 1000 + 2)
+        ShellDaemon.grace(packageName, userId, hold / 1000 + 2)
     }
 }

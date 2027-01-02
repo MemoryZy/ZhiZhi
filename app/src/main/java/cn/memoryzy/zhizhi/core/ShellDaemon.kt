@@ -24,11 +24,15 @@ object ShellDaemon {
     private const val SCREEN_OFF_DUE = "$DIR/soff"
     private const val SCREEN_OFF_SECONDS = "$DIR/soffsec"
 
+    /** 任务表内容的定期重写间隔：守护那一侧丢了任务，最多这么久就能补回去 */
+    private const val REWRITE_MS = 10_000L
+
     @Volatile private var installed = false
     @Volatile private var lastPayload = ""
     @Volatile private var lastMustPayload = ""
     @Volatile private var lastCheckAt = 0L
     @Volatile private var lastAlive = false
+    @Volatile private var lastWriteAt = 0L
     @Volatile private var lastScreenSeconds = -1
 
     /** 写入守护脚本（幂等）。脚本换了会重装，并把还在跑旧脚本的守护进程停掉 */
@@ -87,9 +91,16 @@ object ShellDaemon {
             // 任务在守护那边等于凭空消失，刚解冻的应用会被立刻冻回去
             if (writeTasks(payload)) {
                 lastPayload = payload
+                lastWriteAt = System.currentTimeMillis()
                 lastCheckAt = 0L
                 lastAlive = false
             }
+        } else if (tasks.isNotEmpty() &&
+            System.currentTimeMillis() - lastWriteAt > REWRITE_MS
+        ) {
+            // 内容没变也定期重写一遍：守护脚本那一侧的文件可能被它自己的提交清掉，
+            // 只靠「变化才写」的话任务会一直缺席，应用就再也回不了冻
+            if (writeTasks(payload)) lastWriteAt = System.currentTimeMillis()
         }
 
         // 必须冻结清单：隐藏且曾由知止冻过的应用，默认就该是冻结状态，任务丢了也要由守护补上。
@@ -203,19 +214,24 @@ object ShellDaemon {
 
     @Synchronized
     private fun startDaemon(): Boolean {
-        // 用 setsid 脱离会话，避免知止进程退出时被一起带走；
-        // 起之前先按 pid 文件把上一任停掉、清掉锁，保证同一时刻只有一个守护在跑
-        ShizukuShell.exec(
-            "_p=\$(cat $DIR/pid 2>/dev/null); " +
-                "if [ -n \"\$_p\" ] && kill -0 \$_p 2>/dev/null; then kill \$_p 2>/dev/null; sleep 0.5; fi; " +
-                "rm -f $DIR/pid; rm -rf $DIR/lock; cd $DIR || exit 1; " +
-                "if command -v setsid >/dev/null 2>&1; then " +
-                "setsid sh ./guard.sh >>guard.log 2>&1 </dev/null & " +
-                "else sh ./guard.sh >>guard.log 2>&1 </dev/null & fi; echo started"
-        )
+        // 用 setsid 脱离会话，避免知止进程退出时被一起带走。
+        // 起之前把这台机器上所有还在跑的守护都收掉：只按 pid 文件杀一个的话，
+        // 历史遗留的那几任会继续跑，两任同时提交任务表就会互相覆盖，
+        // 表现成任务表忽有忽无、应用该冻的时候没冻、用着的应用被冻回去
+        ShizukuShell.exec(KILL_ALL + "; rm -f $DIR/pid; rm -rf $DIR/lock; cd $DIR || exit 1; " +
+            "if command -v setsid >/dev/null 2>&1; then " +
+            "setsid sh ./guard.sh >>guard.log 2>&1 </dev/null & " +
+            "else sh ./guard.sh >>guard.log 2>&1 </dev/null & fi; echo started")
         Thread.sleep(500)
         return isRunning()
     }
+
+    /** 收掉所有 guard.sh 进程：先 TERM，等它自己退，剩下的强杀 */
+    private const val KILL_ALL =
+        "_ps() { ps -A -o PID,ARGS 2>/dev/null | awk '/guard[.]sh/ && !/sh -c/ {print $1}'; }; " +
+            "_l=\$(_ps); if [ -n \"\$_l\" ]; then for p in \$_l; do kill \$p 2>/dev/null; done; " +
+            "_w=0; while [ \$_w -lt 20 ] && [ -n \"\$(_ps)\" ]; do _w=\$((_w + 1)); sleep 0.1; done; " +
+            "for p in \$(_ps); do kill -9 \$p 2>/dev/null; done; sleep 0.2; fi"
 
     private fun writeFile(path: String, content: String): Boolean {
         val encoded = Base64.encodeToString(content.toByteArray(), Base64.NO_WRAP)

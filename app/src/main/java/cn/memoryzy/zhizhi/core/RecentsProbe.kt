@@ -97,11 +97,15 @@ object RecentsProbe {
 
     /** 当前前台应用的包名；拿不到时返回 null */
     fun topPackage(): String? {
-        val out = ShizukuShell.exec(
-            "dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity|mResumedActivity'"
+        val focus = ShizukuShell.exec(
+            "dumpsys window 2>/dev/null | grep -m1 -E 'mCurrentFocus'"
         ).out
-        if (out.isBlank()) return null
-        return ACTIVITY.find(out)?.groupValues?.get(1)
+        ACTIVITY.find(focus)?.let { return it.groupValues[1] }
+        val top = ShizukuShell.exec(
+            "dumpsys activity activities 2>/dev/null | grep -m1 -E 'topResumedActivity'"
+        ).out
+        if (top.isBlank()) return null
+        return ACTIVITY.find(top)?.groupValues?.get(1)
     }
 
     private val ACTIVITY = Regex("(?:realActivity=|cmp=)?([A-Za-z0-9_]+(?:\\.[A-Za-z0-9_]+)+)/")

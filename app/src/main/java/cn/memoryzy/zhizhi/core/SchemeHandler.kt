@@ -12,6 +12,9 @@ object SchemeHandler {
 
     const val SCHEME = "zhizhi"
 
+    private const val LAUNCH_TRIES = 3
+    private const val READY_TRIES = 6
+
     private const val ACTION_FREEZE = "freeze"
     private const val ACTION_UNFREEZE = "unfreeze"
     private const val ACTION_OPEN = "open"
@@ -79,12 +82,22 @@ object SchemeHandler {
         val monitor = MonitorStore(context)
         // 冻结过的应用先登记保护窗再解冻，守护脚本才不会在冷启动的空档里把它冻回去
         if (wasFrozen) LaunchProtect.arm(context, monitor, item.packageName, item.userId, item.label)
-        if (!Freezer.unfreezeSettled(item.packageName, item.userId)) {
-            if (wasFrozen) LaunchProtect.disarm(context, monitor, item.packageName, item.userId)
-            return "启动失败，请确认 Shizuku 仍在运行"
+        var unfrozen = false
+        var launched = false
+        for (attempt in 0 until LAUNCH_TRIES) {
+            if (!unfrozen) unfrozen = Freezer.unfreezeForLaunch(item.packageName, item.userId)
+            if (unfrozen && AppLauncher.launch(item.packageName, item.userId)) {
+                launched = true
+                break
+            }
+            runCatching { Thread.sleep(400) }
         }
-        if (!AppLauncher.launch(item.packageName, item.userId)) {
-            return "打开 ${item.label} 失败"
+        if (!launched) {
+            if (wasFrozen) LaunchProtect.disarm(context, monitor, item.packageName, item.userId)
+            ShellDaemon.appendLog(
+                "scheme open fail ${item.packageName}: unfrozen=$unfrozen launched=$launched"
+            )
+            return if (unfrozen) "打开 ${item.label} 失败" else "启动失败，请确认 Shizuku 仍在运行"
         }
         // 冻结过的应用启动后要回到「临时解冻」的看守里，关闭即回冻；
         // 本来就没冻结的直接启动，不必留下守护任务。
@@ -172,7 +185,11 @@ object SchemeHandler {
 
     private fun ensureReady(): Boolean {
         if (ShizukuState.ready()) return true
-        runCatching { ShizukuState.refresh() }
+        repeat(READY_TRIES) {
+            runCatching { ShizukuState.refresh() }
+            if (ShizukuState.ready()) return true
+            runCatching { Thread.sleep(400) }
+        }
         return ShizukuState.ready()
     }
 

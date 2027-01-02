@@ -61,6 +61,8 @@ class ReFreezeService : Service() {
     private var pendingSwiped: Set<String> = emptySet()
     /** 再上一轮的判定结果：卡片消失要连续三轮都成立才动手 */
     private var pendingSwipedPrev: Set<String> = emptySet()
+    /** 更早一轮的判定结果：连续四轮都成立才动手，避免系统切换任务的瞬间误判 */
+    private var pendingSwipedPrev2: Set<String> = emptySet()
     /** 连续冻结失败的次数，超过上限才放弃任务，避免一次偶发失败就再也不冻 */
     private val failures = HashMap<String, Int>()
     private var lastFallbackAt = 0L
@@ -271,9 +273,12 @@ class ReFreezeService : Service() {
 
         val snapshot = ProcessWatcher.snapshot()
         if (!snapshot.valid) return false
+        // 前台能确认时就以前台为准：正在用的应用哪怕 ps 一时看不到，也不许冻
+        val top = RecentsProbe.topPackage()
 
         val gone = candidates
             .filterNot { snapshot.isRunning(it.packageName, it.userId) }
+            .filter { it.packageName != top }
             .map { it.key }
             .toSet()
         val confirmed = gone intersect pendingGone
@@ -310,6 +315,7 @@ class ReFreezeService : Service() {
         if (candidates.isEmpty()) {
             pendingSwiped = emptySet()
             pendingSwipedPrev = emptySet()
+            pendingSwipedPrev2 = emptySet()
             return false
         }
 
@@ -331,8 +337,9 @@ class ReFreezeService : Service() {
             }
             .map { it.key }
             .toSet()
-        // 卡片消失要连续三轮都成立才动手：dumpsys 抖动、系统切换任务时都会短暂取不到卡片
-        val confirmed = swiped intersect pendingSwiped intersect pendingSwipedPrev
+        // 卡片消失要连续四轮都成立才动手：dumpsys 抖动、系统切换任务时都会短暂取不到卡片
+        val confirmed = swiped intersect pendingSwiped intersect pendingSwipedPrev intersect pendingSwipedPrev2
+        pendingSwipedPrev2 = pendingSwipedPrev
         pendingSwipedPrev = pendingSwiped
         pendingSwiped = swiped
         if (confirmed.isEmpty()) return false

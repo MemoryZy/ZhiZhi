@@ -118,6 +118,11 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
 
     private var lastAuditAt = 0L
 
+    private companion object {
+        const val LAUNCH_TRIES = 3
+        const val READY_TRIES = 6
+    }
+
     private val _state = MutableStateFlow(UiState())
     val state: StateFlow<UiState> = _state.asStateFlow()
 
@@ -308,18 +313,21 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         results.forEach { (packageName, userId, ok) ->
             val task = tasks.firstOrNull { it.packageName == packageName && it.userId == userId }
                 ?: return@forEach
-            store.remove(packageName, userId)
-            if (ok) {
-                frozenStore.add(task)
-                // 冻分身时顺手确认主用户没被连累（没有主用户记录却变成禁用 = 误伤）
-                if (userId != 0 &&
-                    frozenStore.all().none { it.packageName == packageName && it.userId == 0 } &&
-                    Freezer.isEnabled(packageName, 0) == false
-                ) {
-                    Freezer.unfreeze(packageName, 0)
-                }
+            if (!ok) {
+                // 回冻失败时不能撤任务：撤了之后就再没人盯它，应用会一直开着
+                last = "${task.label} 回冻失败"
+                return@forEach
             }
-            last = if (ok) "${task.label} 已关闭，已重新冻结" else "${task.label} 回冻失败"
+            store.remove(packageName, userId)
+            frozenStore.add(task)
+            // 冻分身时顺手确认主用户没被连累（没有主用户记录却变成禁用 = 误伤）
+            if (userId != 0 &&
+                frozenStore.all().none { it.packageName == packageName && it.userId == 0 } &&
+                Freezer.isEnabled(packageName, 0) == false
+            ) {
+                Freezer.unfreeze(packageName, 0)
+            }
+            last = "${task.label} 已关闭，已重新冻结"
         }
         return last
     }
@@ -492,22 +500,33 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                     return@withContext
                 }
                 val app = getApplication<android.app.Application>()
-                // 先登记保护窗再解冻，守护脚本才不会在冷启动的空档里把它冻回去
                 LaunchProtect.arm(app, store, item.packageName, item.userId, item.displayLabel)
-                if (!Freezer.unfreezeSettled(item.packageName, item.userId)) {
+                var unfrozen = false
+                var launched = false
+                for (attempt in 0 until LAUNCH_TRIES) {
+                    if (!unfrozen) {
+                        unfrozen = Freezer.unfreezeForLaunch(item.packageName, item.userId)
+                    }
+                    if (unfrozen && AppLauncher.launch(item.packageName, item.userId)) {
+                        launched = true
+                        break
+                    }
+                    runCatching { Thread.sleep(400) }
+                }
+                if (!launched) {
                     LaunchProtect.disarm(app, store, item.packageName, item.userId)
-                    error = "解冻未完成，请重试"
-                    ShellDaemon.appendLog("temp-open fail ${item.packageName}: 解冻未生效")
+                    error = if (unfrozen) "已解冻，但未能打开" else "解冻未完成，请重试"
+                    ShellDaemon.appendLog(
+                        "temp-open fail ${item.packageName}: unfrozen=$unfrozen launched=$launched"
+                    )
                     return@withContext
                 }
                 thawed = true
-                // 保留冻结记录：临时解冻结束后它还是「知止冻结过的应用」
                 store.upsert(
                     MonitorTask(
                         packageName = item.packageName,
                         userId = item.userId,
                         label = item.displayLabel,
-                        // 先给宽保护：冷启动可能更慢，等进程真的起来再收紧
                         protectUntil = System.currentTimeMillis() + LaunchProtect.INITIAL_MS
                     )
                 )
@@ -516,10 +535,6 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
                 Thread { runCatching { LaunchProtect.watch(app, item.packageName, item.userId) } }
                     .apply { isDaemon = true }
                     .start()
-                // 保护窗登记好之后再拉起：反过来会出现「刚点开就被守护冻回去」
-                if (!AppLauncher.launch(item.packageName, item.userId)) {
-                    error = "已解冻，但未能打开"
-                }
             }
             val keys = withContext(Dispatchers.IO) { loadFrozenKeys() }
             _state.update { current ->
@@ -535,13 +550,14 @@ class HomeViewModel(application: Application) : AndroidViewModel(application) {
         }
     }
 
-    /** Shizuku 连接有时在刚回到知止的瞬间还没好，给它一次重试的机会 */
+    /** Shizuku 连接有时在刚回到知止的瞬间还没好，给它几次重试的机会 */
     private fun readyWithRetry(): Boolean {
         if (ShizukuState.ready()) return true
-        ShizukuState.refresh()
-        if (ShizukuState.ready()) return true
-        runCatching { Thread.sleep(400) }
-        ShizukuState.refresh()
+        repeat(READY_TRIES) {
+            ShizukuState.refresh()
+            if (ShizukuState.ready()) return true
+            runCatching { Thread.sleep(400) }
+        }
         return ShizukuState.ready()
     }
 

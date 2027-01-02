@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v19
+# 知止 后台回冻守护 v20
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -14,6 +14,7 @@
 # v17：区分「有卡片」与「只有被排除的任务」，后台隐藏的应用不再因为看不到卡片被提前冻回去
 # v18：任务表改为加锁 + 合并提交，知止在守护处理期间新登记的保护窗不会被覆盖；补「刚解冻宽限期」
 # v19：前台判断改为三态（顶层 Activity / 窗口焦点 / 判断不了按在前台处理），卡片消失要连续三轮才算数
+# v20：修正 dumpsys 子命令传参（此前一律取不到输出，前台与卡片判断全部失效）；进程消失时也只在前台明确为「否」才冻
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -35,11 +36,13 @@ MS=$D/miss
 # 用户ID 由知止直接给出，不再从 uid 反推，避免算错用户去冻别的东西。
 
 # dumpsys 在个别机型上会卡住几十秒，必须给超时，否则整轮判断全停摆
+# 子命令必须拆成独立参数：dumpsys "activity activities" 会被当成一个服务名，
+# 直接返回 Can't find service，前台与卡片判断就全都成了「取不到」
 dumpsys_to() {
   if command -v timeout >/dev/null 2>&1; then
-    timeout 3 dumpsys "$1" 2>/dev/null
+    timeout 3 dumpsys $1 2>/dev/null
   else
-    dumpsys "$1" 2>/dev/null
+    dumpsys $1 2>/dev/null
   fi
 }
 
@@ -116,24 +119,21 @@ running() {
 # 应用是否在前台：1 在 / 0 不在 / ? 判断不了
 # 顶层 Activity 是首选依据；取不到时退到窗口焦点（部分 ROM 只在这一处给包名）
 front_state() {
-  _a=$(dumpsys_to "activity activities")
-  _t=$(printf '%s\n' "$_a" | grep -m1 -E 'topResumedActivity|mResumedActivity')
-  if [ -n "$_t" ]; then
-    case "$_t" in
-      *"$1"*) echo 1 ;;
-      *) echo 0 ;;
-    esac
+  _f=$(dumpsys_to window | grep -m1 -E 'mCurrentFocus')
+  if [ -z "$_f" ]; then
+    _f=$(dumpsys_to window | grep -m1 -E 'mFocusedApp')
+  fi
+  if [ -z "$_f" ]; then
+    _f=$(dumpsys_to "activity activities" | grep -m1 -E 'topResumedActivity')
+  fi
+  if [ -z "$_f" ]; then
+    echo "?"
     return
   fi
-  _w=$(dumpsys_to "window windows" | grep -m1 -E 'mCurrentFocus|mFocusedApp')
-  if [ -n "$_w" ]; then
-    case "$_w" in
-      *"$1"*) echo 1 ;;
-      *) echo 0 ;;
-    esac
-    return
-  fi
-  echo "?"
+  case "$_f" in
+    *"$1"*) echo 1 ;;
+    *) echo 0 ;;
+  esac
 }
 
 # 应用正处于前台（顶层 Activity）时不要冻结，避免刚打开就被冻掉。
@@ -232,7 +232,8 @@ commit_tasks() {
   while IFS='|' read -r _kp _ku _kx _kp2 _kk; do
     [ -z "$_kp" ] && continue
     _cur=$(grep -m1 -F -- "$_kp|$_ku|" $T 2>/dev/null)
-    if [ -z "$_cur" ]; then continue; fi
+    # 任务表里找不到这一行也照样保留：这张表由知止负责删除，脚本这边
+    # 一旦读到的是一瞬间的空表，就会把还在等的任务全丢光，之后再没人回冻
     _cprot=$(printf '%s' "$_cur" | cut -d'|' -f4)
     case "$_cprot" in
       ''|*[!0-9]*) _cprot=0 ;;
@@ -305,6 +306,9 @@ freeze_user() {
       # 把 pm 的原话留下来，失败原因（受保护、权限不足等）一看就知道
       echo "$(date +%H:%M:%S) freeze-failed $_pkg user=$_user msg=$(printf '%s' "$_out" | tr '\n' ' ' | cut -c1-120)" >> $L
       echo "$_pkg|$_user|FAIL" >> $R
+      # 失败不撤任务：给个短保护期留在表里，下一轮继续试。
+      # 一失败就把行丢掉的话，知止那边一撤任务就再也没人盯它了
+      printf '%s|%s|%s|%s|%s\n' "$_pkg" "$_user" "$_uid" "$((NOW + 5))" "$_keep" >> $D/next
       return 1
       ;;
   esac
@@ -357,6 +361,14 @@ _lastBeat=0
 while [ -f $D/enable ]; do
   NOW=$(date +%s)
   TICK=$((TICK + 1))
+
+  # 兜底单实例：pid 文件被别人接管说明已经起了新的一任，
+  # 两任同时跑会互相覆盖任务表，一个提交空表另一个就再也没任务可冻
+  _pidnow=$(cat $D/pid 2>/dev/null)
+  if [ -n "$_pidnow" ] && [ "$_pidnow" != "$$" ] && kill -0 "$_pidnow" 2>/dev/null; then
+    echo "$(date +%H:%M:%S) guard $$ exit (pid owned by $_pidnow)" >> $L
+    exit 0
+  fi
 
   # 熄屏秒数先读出来：屏幕状态判断、心跳与到点计算都要用
   _secs=$(cat $S 2>/dev/null)
@@ -517,7 +529,9 @@ while [ -f $D/enable ]; do
     # 拿卡片当唯一的保留理由会让任务一直挂着，一晚上都冻不回去
     if ! running "$PKG" "$UID" "$USER"; then
       sleep 1
-      if ! running "$PKG" "$UID" "$USER" && [ "$(front_state "$PKG")" != "1" ]; then
+      # 进程不在、并且确认它确实不在前台才冻：前台判断不了时不要动手，
+      # 宁可交给下一轮，也不能把正在用的应用冻掉
+      if ! running "$PKG" "$UID" "$USER" && [ "$(front_state "$PKG")" = "0" ]; then
         echo "$(date +%H:%M:%S) freeze $PKG user=$USER (process gone)" >> $L
         miss_clear "$PKG" "$USER"
         freeze_user "$PKG" "$USER" "$KEEP" "$UID"

@@ -121,8 +121,21 @@ class ShortcutLaunchActivity : ComponentActivity() {
                 val store = MonitorStore(appContext)
                 // 先登记保护窗再解冻，守护脚本才不会在冷启动的空档里把它冻回去
                 LaunchProtect.arm(appContext, store, packageName, userId, label ?: packageName)
-                if (!Freezer.unfreezeSettled(packageName, userId)) {
+                var unfrozen = false
+                var launched = false
+                for (attempt in 0 until LAUNCH_TRIES) {
+                    if (!unfrozen) unfrozen = Freezer.unfreezeForLaunch(packageName, userId)
+                    if (unfrozen && AppLauncher.launch(packageName, userId)) {
+                        launched = true
+                        break
+                    }
+                    runCatching { Thread.sleep(400) }
+                }
+                if (!launched) {
                     LaunchProtect.disarm(appContext, store, packageName, userId)
+                    ShellDaemon.appendLog(
+                        "shortcut fail $packageName: unfrozen=$unfrozen launched=$launched"
+                    )
                     return@withContext false
                 }
 
@@ -133,7 +146,6 @@ class ShortcutLaunchActivity : ComponentActivity() {
                         packageName = packageName,
                         userId = userId,
                         label = label ?: packageName,
-                        // 先给宽保护：冷启动可能比这更慢，等进程真的起来再收紧
                         protectUntil = System.currentTimeMillis() + LaunchProtect.INITIAL_MS
                     )
                 )
@@ -144,8 +156,6 @@ class ShortcutLaunchActivity : ComponentActivity() {
                 Thread { runCatching { LaunchProtect.watch(appContext, packageName, userId) } }
                     .apply { isDaemon = true }
                     .start()
-                // 保护窗登记之后再拉起：反过来会出现「刚点开就被守护冻回去」
-                AppLauncher.launch(packageName, userId)
                 true
             }
 
@@ -279,5 +289,8 @@ class ShortcutLaunchActivity : ComponentActivity() {
 
         /** 页面最短可见时长，避免一闪而过 */
         private const val MIN_VISIBLE_MS = 520L
+
+        /** 解冻与拉起各试几轮：包状态刚切换时第一次往往拉不起来 */
+        private const val LAUNCH_TRIES = 3
     }
 }
