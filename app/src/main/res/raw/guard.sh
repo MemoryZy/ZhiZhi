@@ -1,5 +1,5 @@
 #!/system/bin/sh
-# 知止 后台回冻守护 v18
+# 知止 后台回冻守护 v19
 # 由 Shizuku 以 shell 身份拉起，独立于知止 App 进程
 # v7：dumpsys 全部加超时，避免个别机型卡住整轮；最近任务只认 Task{ 行
 # v8：支持熄屏到点全冻（读 soff 时间戳）
@@ -13,6 +13,7 @@
 # v16：卡片判定排除「不进最近任务」的任务，这类任务会以 isExcluded 长期留在转储里，不能当成卡片
 # v17：区分「有卡片」与「只有被排除的任务」，后台隐藏的应用不再因为看不到卡片被提前冻回去
 # v18：任务表改为加锁 + 合并提交，知止在守护处理期间新登记的保护窗不会被覆盖；补「刚解冻宽限期」
+# v19：前台判断改为三态（顶层 Activity / 窗口焦点 / 判断不了按在前台处理），卡片消失要连续三轮才算数
 
 export PATH=/system/bin:/system/xbin:$PATH
 D=/data/local/tmp/zhizhi
@@ -27,6 +28,8 @@ SN=$D/snap
 TL=$D/tlock
 # 刚解冻的宽限期：包名|用户|截止秒，任何一轮都不许在宽限期内把它冻回去
 GR=$D/grace
+# 卡片连续缺失的计数：包名|用户|最后更新秒|次数
+MS=$D/miss
 
 # 每行任务格式：包名|用户ID|完整uid|保护到的时间戳(秒)|保留启用的用户列表
 # 用户ID 由知止直接给出，不再从 uid 反推，避免算错用户去冻别的东西。
@@ -110,9 +113,55 @@ running() {
   return 1
 }
 
-# 应用正处于前台（顶层 Activity）时不要冻结，避免刚打开就被冻掉
+# 应用是否在前台：1 在 / 0 不在 / ? 判断不了
+# 顶层 Activity 是首选依据；取不到时退到窗口焦点（部分 ROM 只在这一处给包名）
+front_state() {
+  _a=$(dumpsys_to "activity activities")
+  _t=$(printf '%s\n' "$_a" | grep -m1 -E 'topResumedActivity|mResumedActivity')
+  if [ -n "$_t" ]; then
+    case "$_t" in
+      *"$1"*) echo 1 ;;
+      *) echo 0 ;;
+    esac
+    return
+  fi
+  _w=$(dumpsys_to "window windows" | grep -m1 -E 'mCurrentFocus|mFocusedApp')
+  if [ -n "$_w" ]; then
+    case "$_w" in
+      *"$1"*) echo 1 ;;
+      *) echo 0 ;;
+    esac
+    return
+  fi
+  echo "?"
+}
+
+# 应用正处于前台（顶层 Activity）时不要冻结，避免刚打开就被冻掉。
+# 判断不了的时候按「在前台」处理：宁可晚一点回冻，也不能把正在用的应用冻掉
 ontop() {
-  dumpsys_to "activity activities" | grep -m1 -E 'topResumedActivity|mResumedActivity' | grep -q "$1"
+  [ "$(front_state "$1")" != "0" ]
+}
+
+# 卡片连续缺失的次数：单轮「没卡片」不能当结论，正在用的应用也可能一时取不到卡片
+miss_bump() {
+  _c=$(awk -F'|' -v p="$1" -v u="$2" '$1==p && $2==u {print $4; exit}' $MS 2>/dev/null)
+  case "$_c" in
+    ''|*[!0-9]*) _c=0 ;;
+  esac
+  _c=$((_c + 1))
+  if [ -s $MS ]; then
+    awk -F'|' -v p="$1" -v u="$2" '!($1==p && $2==u)' $MS > $MS.tmp 2>/dev/null
+  else
+    : > $MS.tmp
+  fi
+  printf '%s|%s|%s|%s\n' "$1" "$2" "$NOW" "$_c" >> $MS.tmp
+  mv -f $MS.tmp $MS 2>/dev/null
+  echo "$_c"
+}
+
+miss_clear() {
+  [ -s $MS ] || return 0
+  awk -F'|' -v p="$1" -v u="$2" '!($1==p && $2==u)' $MS > $MS.tmp 2>/dev/null && mv -f $MS.tmp $MS 2>/dev/null
 }
 
 # 节流日志：同一类信息最多每 8 秒写一行，避免刷满日志
@@ -155,6 +204,17 @@ trim_grace() {
   esac
   if [ "$_gc" -lt 40 ]; then return 0; fi
   awk -F'|' -v n="$NOW" '($3+0)>n' $GR > $GR.tmp 2>/dev/null && mv -f $GR.tmp $GR 2>/dev/null
+}
+
+# 卡片缺失计数只在攒得多的时候清一次
+trim_miss() {
+  [ -s $MS ] || return 0
+  _n=$(grep -c . $MS 2>/dev/null)
+  case "$_n" in
+    ''|*[!0-9]*) return 0 ;;
+  esac
+  if [ "$_n" -lt 30 ]; then return 0; fi
+  awk -F'|' -v n="$NOW" '($3+0) > n - 120' $MS > $MS.tmp 2>/dev/null && mv -f $MS.tmp $MS 2>/dev/null
 }
 
 # 提交本轮任务表。
@@ -354,6 +414,7 @@ while [ -f $D/enable ]; do
   rm -f $SN.tmp
   [ -f $SN ] || : > $SN
   trim_grace
+  trim_miss
   : > $D/next
 
   # 隐藏应用保冻：清单里的应用只要还处于启用状态，就说明有人把它放开了，
@@ -442,9 +503,12 @@ while [ -f $D/enable ]; do
 
     # 前台一律不动：这一条必须放在进程判断之前。
     # 刚点开应用时进程可能还没起来，卡片也还没生成，只有「顶层 Activity」是可信的，
-    # 先判进程就会把正在启动的应用当成已退出冻掉
-    if ontop "$PKG"; then
-      note "keep-ontop $PKG"
+    # 先判进程就会把正在启动的应用当成已退出冻掉。
+    # 判断不了前台时按「在前台」处理，宁晚不误
+    _front=$(front_state "$PKG")
+    if [ "$_front" != "0" ]; then
+      note "keep-front($_front) $PKG"
+      miss_clear "$PKG" "$USER"
       echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
       continue
     fi
@@ -453,8 +517,9 @@ while [ -f $D/enable ]; do
     # 拿卡片当唯一的保留理由会让任务一直挂着，一晚上都冻不回去
     if ! running "$PKG" "$UID" "$USER"; then
       sleep 1
-      if ! running "$PKG" "$UID" "$USER" && ! ontop "$PKG"; then
+      if ! running "$PKG" "$UID" "$USER" && [ "$(front_state "$PKG")" != "1" ]; then
         echo "$(date +%H:%M:%S) freeze $PKG user=$USER (process gone)" >> $L
+        miss_clear "$PKG" "$USER"
         freeze_user "$PKG" "$USER" "$KEEP" "$UID"
         continue
       fi
@@ -463,6 +528,7 @@ while [ -f $D/enable ]; do
     _card=$(card_state "$PKG")
     if [ "$_card" = "1" ]; then
       note "keep-card $PKG"
+      miss_clear "$PKG" "$USER"
       echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
       continue
     fi
@@ -471,26 +537,37 @@ while [ -f $D/enable ]; do
     # 不能按「没卡片」处理，否则刚打开十几秒就被冻回去
     if [ "$_card" = "2" ]; then
       note "keep-excluded $PKG"
+      miss_clear "$PKG" "$USER"
       echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
       continue
     fi
 
     if [ "$_card" = "0" ]; then
-      # 卡片没了再确认一次，避免 dumpsys 抖动导致误冻
+      # 卡片消失要连续几轮都成立才算数：正在用的应用偶尔会一时取不到卡片，
+      # 单轮判定会把还在前台的应用直接冻掉
+      _miss=$(miss_bump "$PKG" "$USER")
+      if [ "$_miss" -lt 3 ]; then
+        note "keep-miss$_miss $PKG"
+        echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
+        continue
+      fi
       sleep 2
       _card2=$(card_state "$PKG")
-      if [ "$_card2" = "1" ] || [ "$_card2" = "2" ] || ontop "$PKG"; then
+      _front2=$(front_state "$PKG")
+      if [ "$_card2" = "1" ] || [ "$_card2" = "2" ] || [ "$_front2" != "0" ]; then
         note "keep-recheck $PKG"
         echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
         continue
       fi
-      echo "$(date +%H:%M:%S) freeze $PKG user=$USER (card swiped)" >> $L
+      echo "$(date +%H:%M:%S) freeze $PKG user=$USER (card swiped, miss=$_miss)" >> $L
+      miss_clear "$PKG" "$USER"
       freeze_user "$PKG" "$USER" "$KEEP" "$UID"
       continue
     fi
 
     # 取不到最近任务、进程也还活着：当作在用，不动
     note "keep-unknown-card $PKG"
+    miss_clear "$PKG" "$USER"
     echo "$PKG|$USER|$UID|0|$KEEP" >> $D/next
   done < "$SN"
 

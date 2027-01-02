@@ -59,6 +59,8 @@ class ReFreezeService : Service() {
     private var pendingGone: Set<String> = emptySet()
     /** 上一轮判定「卡片已划掉但进程还挂着」的任务，同样要两轮确认 */
     private var pendingSwiped: Set<String> = emptySet()
+    /** 再上一轮的判定结果：卡片消失要连续三轮都成立才动手 */
+    private var pendingSwipedPrev: Set<String> = emptySet()
     /** 连续冻结失败的次数，超过上限才放弃任务，避免一次偶发失败就再也不冻 */
     private val failures = HashMap<String, Int>()
     private var lastFallbackAt = 0L
@@ -307,13 +309,16 @@ class ReFreezeService : Service() {
         val candidates = tasks.filter { it.protectUntil + 10_000L < now }
         if (candidates.isEmpty()) {
             pendingSwiped = emptySet()
+            pendingSwipedPrev = emptySet()
             return false
         }
 
         val snapshot = ProcessWatcher.snapshot()
         if (!snapshot.valid) return false
         val recents = RecentsProbe.visiblePackages() ?: return false
-        val top = RecentsProbe.topPackage()
+        // 取不到「谁在前台」就整批放弃：这时候「不在前台」不能作为冻结依据，
+        // 否则正在使用的应用会被误冻
+        val top = RecentsProbe.topPackage() ?: return false
         // 后台隐藏的应用本来就没有卡片可划，最近任务里看不到是常态，不能据此回冻
         val excludedOnly = RecentsProbe.excludedOnlyPackages()
 
@@ -326,7 +331,9 @@ class ReFreezeService : Service() {
             }
             .map { it.key }
             .toSet()
-        val confirmed = swiped intersect pendingSwiped
+        // 卡片消失要连续三轮都成立才动手：dumpsys 抖动、系统切换任务时都会短暂取不到卡片
+        val confirmed = swiped intersect pendingSwiped intersect pendingSwipedPrev
+        pendingSwipedPrev = pendingSwiped
         pendingSwiped = swiped
         if (confirmed.isEmpty()) return false
 
